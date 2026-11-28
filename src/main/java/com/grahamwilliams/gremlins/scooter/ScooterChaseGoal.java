@@ -3,6 +3,7 @@ package com.grahamwilliams.gremlins.scooter;
 import com.grahamwilliams.gremlins.scooter.ScooterState.Trick;
 import java.util.Comparator;
 import java.util.EnumSet;
+import net.minecraft.util.Mth;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.TamableAnimal;
 import net.minecraft.world.entity.ai.goal.Goal;
@@ -10,30 +11,49 @@ import net.minecraft.world.entity.animal.wolf.Wolf;
 import org.jspecify.annotations.Nullable;
 
 /**
- * Scooter chases small animals ({@code #gremlins:scooter_chases}, minus tamed pets) for
- * fun: he growls once and sprints after one he can see, barking now and then, gives up after a while or
- * when it gets away, then trots back to his owner and rests before the next chase. He
- * never attacks: the goal only moves him, it never sets a target.
+ * Scooter chases rabbits ({@code #gremlins:scooter_chases}, minus tamed pets) as if he
+ * can't stop. Whenever he is free and sees one within {@link #SPOT_RANGE}, he growls,
+ * sprints after it, and once he has caught up he keeps darting round it and hopping
+ * instead of stopping, barking all the while with a growl mixed in now and then. There
+ * is no time limit: he keeps on while it stays within {@link #LOSE_RANGE} and his owner
+ * within {@link #OWNER_RANGE}. When he loses it he rests {@link #COOLDOWN_TICKS}, then
+ * goes again.
  *
- * <p>Added to every wolf by the wolf mixin; inert unless the wolf is Scooter.
+ * <p>He never harms it: this goal only moves him and makes noise, and {@code MobMixin}
+ * refuses him any target. Added to every wolf by the wolf mixin; inert unless the wolf
+ * is Scooter. All sounds are played server-side, so every nearby player hears them.
  */
 public class ScooterChaseGoal extends Goal {
     public static final double SPOT_RANGE = 12.0;
-    public static final double OWNER_RANGE = 20.0;
-    public static final double GIVE_UP_RANGE = 20.0;
-    public static final double SPEED = 1.5;
-    public static final int MAX_CHASE_TICKS = 8 * 20;
-    public static final int COOLDOWN_TICKS = 15 * 20;
+    /** Gives up when the rabbit gets this far away. */
+    public static final double LOSE_RANGE = 16.0;
+    /** Only chases while his owner is this close; vanilla follow and teleport bring him back. */
+    public static final double OWNER_RANGE = 24.0;
+    public static final double SPEED = 1.7;
+    /** Within this distance he has caught up and starts darting round it. */
+    public static final double CAUGHT_UP = 2.0;
+    public static final double CIRCLE_RADIUS = 1.8;
+    public static final int COOLDOWN_TICKS = 3 * 20;
     public static final int MAX_SIGHT_CHECKS = 3;
+    /** A bark every 0.5 to 1.2 s... */
+    public static final int BARK_MIN_TICKS = 10;
+    public static final int BARK_MAX_TICKS = 24;
+    /** ...with a growl in place of a bark every 3 to 5 s. */
+    public static final int GROWL_MIN_TICKS = 60;
+    public static final int GROWL_MAX_TICKS = 100;
+    /** Chance per tick of an excited hop while he is darting round it. */
+    public static final int HOP_ONE_IN = 8;
 
     private final Wolf wolf;
     private @Nullable LivingEntity quarry;
-    private int chaseTicks;
     private long cooldownUntil;
+    private long nextSoundAt;
+    private long nextGrowlAt;
+    private float circleAngle;
 
     public ScooterChaseGoal(Wolf wolf) {
         this.wolf = wolf;
-        this.setFlags(EnumSet.of(Goal.Flag.MOVE, Goal.Flag.LOOK));
+        this.setFlags(EnumSet.of(Goal.Flag.MOVE, Goal.Flag.LOOK, Goal.Flag.JUMP));
     }
 
     /** True for an animal Scooter would chase. */
@@ -91,28 +111,55 @@ public class ScooterChaseGoal extends Goal {
         return quarry != null
                 && isQuarry(quarry)
                 && quarry.level() == wolf.level()
-                && chaseTicks < MAX_CHASE_TICKS
-                && wolf.distanceTo(quarry) < GIVE_UP_RANGE
+                && wolf.distanceTo(quarry) < LOSE_RANGE
                 && isFree();
     }
 
     @Override
     public void start() {
-        chaseTicks = 0;
-        ScooterTricks.growl(wolf);
+        long now = wolf.level().getGameTime();
+        ScooterTricks.growl(wolf); // locked on
+        nextSoundAt = now + between(BARK_MIN_TICKS, BARK_MAX_TICKS);
+        nextGrowlAt = now + between(GROWL_MIN_TICKS, GROWL_MAX_TICKS);
+        circleAngle = wolf.getRandom().nextFloat() * Mth.TWO_PI;
         wolf.getNavigation().moveTo(quarry, SPEED);
     }
 
     @Override
     public void tick() {
-        chaseTicks++;
+        long now = wolf.level().getGameTime();
         wolf.getLookControl().setLookAt(quarry, 30.0F, 30.0F);
-        if (chaseTicks % 10 == 0) {
-            wolf.getNavigation().moveTo(quarry, SPEED);
+        if (wolf.distanceTo(quarry) > CAUGHT_UP) {
+            if (now % 5 == 0 || wolf.getNavigation().isDone()) {
+                wolf.getNavigation().moveTo(quarry, SPEED);
+            }
+        } else {
+            // Caught up: keep darting round it rather than stopping.
+            if (now % 8 == 0 || wolf.getNavigation().isDone()) {
+                circleAngle += 1.2F + wolf.getRandom().nextFloat();
+                wolf.getNavigation().moveTo(
+                        quarry.getX() + Mth.cos(circleAngle) * CIRCLE_RADIUS,
+                        quarry.getY(),
+                        quarry.getZ() + Mth.sin(circleAngle) * CIRCLE_RADIUS,
+                        SPEED);
+            }
+            if (wolf.onGround() && wolf.getRandom().nextInt(HOP_ONE_IN) == 0) {
+                wolf.getJumpControl().jump();
+            }
         }
-        if (wolf.getRandom().nextInt(40) == 0) {
-            ScooterTricks.bark(wolf);
+        if (now >= nextSoundAt) {
+            if (now >= nextGrowlAt) {
+                ScooterTricks.growl(wolf);
+                nextGrowlAt = now + between(GROWL_MIN_TICKS, GROWL_MAX_TICKS);
+            } else {
+                ScooterTricks.bark(wolf);
+            }
+            nextSoundAt = now + between(BARK_MIN_TICKS, BARK_MAX_TICKS);
         }
+    }
+
+    private int between(int min, int max) {
+        return min + wolf.getRandom().nextInt(max - min + 1);
     }
 
     @Override
@@ -124,11 +171,6 @@ public class ScooterChaseGoal extends Goal {
     public void stop() {
         quarry = null;
         cooldownUntil = wolf.level().getGameTime() + COOLDOWN_TICKS;
-        LivingEntity owner = wolf.getOwner();
-        if (owner != null && owner.level() == wolf.level() && !wolf.isOrderedToSit()) {
-            wolf.getNavigation().moveTo(owner, 1.0); // trot back
-        } else {
-            wolf.getNavigation().stop();
-        }
+        wolf.getNavigation().stop();
     }
 }

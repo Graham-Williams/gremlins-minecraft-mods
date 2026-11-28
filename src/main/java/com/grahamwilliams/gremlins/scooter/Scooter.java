@@ -48,11 +48,8 @@ public final class Scooter {
     /** His custom name. */
     public static final String NAME = "Scooter";
 
-    /**
-     * Base value of the {@code minecraft:scale} attribute. He has the puppy (baby wolf)
-     * body, which is already terrier-sized at 1.0.
-     */
-    public static final double SCALE = 1.0;
+    /** Base value of the {@code minecraft:scale} attribute, applied to the puppy body. */
+    public static final double SCALE = 0.6;
 
     public static final ResourceKey<WolfVariant> VARIANT =
             ResourceKey.create(Registries.WOLF_VARIANT, Gremlins.id("scooter"));
