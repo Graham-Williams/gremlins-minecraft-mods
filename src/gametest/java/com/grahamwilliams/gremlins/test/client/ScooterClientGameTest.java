@@ -21,6 +21,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityTypes;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.animal.wolf.Wolf;
 
@@ -45,6 +46,9 @@ public class ScooterClientGameTest implements FabricClientGameTest {
                 player.teleportTo(level, player.getX(), player.getY(), player.getZ(), Set.of(), 90.0F, 0.0F, true);
                 Wolf wolf = Scooter.spawn(player);
                 wolf.setNoAi(true);
+                // Up on a one-block plinth, so a nearly level camera sees where he meets the ground.
+                level.setBlockAndUpdate(wolf.blockPosition(), Blocks.STONE.defaultBlockState());
+                wolf.snapTo(wolf.getX(), wolf.getY() + 1.0, wolf.getZ(), 90.0F, 0.0F);
                 // A plain puppy behind the camera, to check the hair stays off other wolves.
                 Wolf plain = EntityTypes.WOLF.create(level, EntitySpawnReason.MOB_SUMMONED);
                 plain.snapTo(player.getX(), player.getY(), player.getZ() - 4.0, 0.0F, 0.0F);
@@ -52,8 +56,8 @@ public class ScooterClientGameTest implements FabricClientGameTest {
                 plain.setNoAi(true);
                 level.addFreshEntity(plain);
                 PLAIN_ID = plain.getUUID();
-                // ...then the player steps 1.6 blocks north and looks south, down at him.
-                player.teleportTo(level, player.getX(), player.getY(), player.getZ() - 1.6, Set.of(), 0.0F, 35.0F, true);
+                // ...then the player steps 1.5 blocks north and looks south, nearly level, so ground contact shows.
+                player.teleportTo(level, player.getX(), player.getY(), player.getZ() - 1.5, Set.of(), 0.0F, 20.0F, true);
                 return wolf.getUUID();
             });
             context.waitTicks(20);

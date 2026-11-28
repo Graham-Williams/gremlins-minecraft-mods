@@ -11,6 +11,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
 import java.util.Optional;
@@ -25,6 +26,7 @@ import net.minecraft.network.protocol.game.ClientboundSoundPacket;
 import net.minecraft.network.protocol.game.ClientboundSystemChatPacket;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.network.ServerCommonPacketListenerImpl;
+import net.minecraft.server.network.ServerGamePacketListenerImpl;
 import net.minecraft.tags.TagKey;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.Items;
@@ -55,6 +57,7 @@ import net.minecraft.util.ProblemReporter;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityReference;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.EntityTypes;
@@ -651,45 +654,98 @@ public class ScooterGameTests {
         pet.tame(owner);
         LivingEntity sheep = helper.spawnWithNoFreeWill(EntityTypes.SHEEP, new Vec3(4.5, 1.0, 1.5));
         Wolf wolf = helper.spawnWithNoFreeWill(EntityTypes.WOLF, new Vec3(5.5, 1.0, 1.5));
+        LivingEntity fox = helper.spawnWithNoFreeWill(EntityTypes.FOX, new Vec3(6.5, 1.0, 1.5));
+        LivingEntity chicken = helper.spawnWithNoFreeWill(EntityTypes.CHICKEN, new Vec3(1.5, 1.0, 3.5));
         helper.assertTrue(ScooterChaseGoal.isQuarry(rabbit), "a rabbit is not quarry");
-        helper.assertTrue(ScooterChaseGoal.isQuarry(stray), "an untamed cat is not quarry");
-        helper.assertFalse(ScooterChaseGoal.isQuarry(pet), "a tamed cat is quarry");
-        helper.assertFalse(ScooterChaseGoal.isQuarry(sheep), "a sheep is quarry");
-        helper.assertFalse(ScooterChaseGoal.isQuarry(wolf), "a wolf is quarry");
-        for (EntityType<?> type : List.of(EntityTypes.RABBIT, EntityTypes.FOX, EntityTypes.CHICKEN,
-                EntityTypes.OCELOT, EntityTypes.FROG, EntityTypes.ARMADILLO, EntityTypes.CAT)) {
-            helper.assertTrue(type.builtInRegistryHolder().is(Scooter.CHASES), type + " is not in #gremlins:scooter_chases");
+        for (LivingEntity other : List.of(stray, pet, sheep, wolf, fox, chicken)) {
+            helper.assertFalse(ScooterChaseGoal.isQuarry(other), "a " + other.getType() + " is quarry");
         }
+        // Only rabbits: 26.3 has no squirrel.
+        List<EntityType<?>> tagged = new ArrayList<>();
+        BuiltInRegistries.ENTITY_TYPE.getTagOrEmpty(Scooter.CHASES).forEach(holder -> tagged.add(holder.value()));
+        helper.assertValueEqual(tagged, List.of(EntityTypes.RABBIT), "#gremlins:scooter_chases");
         helper.succeed();
     }
 
-    @GameTest(padding = PADDING, maxTicks = 80)
-    public void chasesARabbitWithoutHurtingIt(GameTestHelper helper) {
+    /**
+     * He chases a rabbit like he can't stop: catches up fast, is still at it (and still
+     * moving, not parked) well past 8 s, barks and growls throughout, and never hurts it.
+     */
+    @GameTest(padding = PADDING, maxTicks = 240)
+    public void chasesARabbitObsessivelyWithoutHurtingIt(GameTestHelper helper) {
         ServerPlayer owner = helper.makeMockServerPlayerInLevel();
         floor(helper);
         placeOwner(helper, owner, new Vec3(1.5, 1.0, 1.5));
         Wolf scooter = makeScooter(helper, owner, new Vec3(1.5, 1.0, 4.5));
         ScooterTricks.perform(scooter, ScooterTricks.Command.UP);
-        Rabbit rabbit = helper.spawnWithNoFreeWill(EntityTypes.RABBIT, new Vec3(6.5, 1.0, 4.5));
+        Rabbit rabbit = helper.spawnWithNoFreeWill(EntityTypes.RABBIT, new Vec3(6.5, 1.0, 6.5));
         float health = rabbit.getHealth();
+        drainPackets(owner);
         helper.runBeforeTestEnd(() -> helper.getLevel().getServer().getPlayerList().remove(owner));
-        // Caught up within 1.5 s, then two more seconds at its heels without a scratch.
         long[] caughtAt = {-1};
+        double[] travelled = {0.0};
+        Vec3[] last = {scooter.position()};
+        List<Identifier> heard = new ArrayList<>();
+        int[] lateNoises = {0};
         helper.onEachTick(() -> {
-            if (helper.getTick() >= 70) {
+            if (helper.getTick() >= 220) {
                 return; // judged below; entities may be cleared once the test ends
             }
-            if (caughtAt[0] < 0 && scooter.distanceTo(rabbit) < 1.5) {
+            if (caughtAt[0] < 0 && scooter.distanceTo(rabbit) < ScooterChaseGoal.CAUGHT_UP) {
                 caughtAt[0] = helper.getTick();
+            }
+            if (helper.getTick() >= 170) {
+                helper.assertTrue(scooter.distanceTo(rabbit) < ScooterChaseGoal.CAUGHT_UP + 2.5,
+                        "Scooter left the rabbit after " + helper.getTick() + " ticks ("
+                                + scooter.distanceTo(rabbit) + " blocks)");
+                travelled[0] += scooter.position().distanceTo(last[0]);
+            }
+            last[0] = scooter.position();
+            List<Identifier> now = soundsHeard(owner);
+            heard.addAll(now);
+            if (helper.getTick() >= 170) {
+                lateNoises[0] += (int) now.stream()
+                        .filter(id -> id.equals(Scooter.BARK.location()) || id.equals(Scooter.GROWL.location())).count();
             }
             helper.assertFalse(rabbit.isDeadOrDying(), "the rabbit died");
             helper.assertValueEqual(rabbit.getHealth(), health, "the rabbit's health");
         });
-        helper.runAtTickTime(70, () -> {
-            helper.assertTrue(caughtAt[0] >= 0 && caughtAt[0] <= 30,
-                    "Scooter did not catch up with the rabbit within 30 ticks (caught at " + caughtAt[0] + ")");
-            helper.assertTrue(scooter.distanceTo(rabbit) < 2.0,
-                    "Scooter left the rabbit while chasing (" + scooter.distanceTo(rabbit) + " blocks)");
+        helper.runAtTickTime(220, () -> {
+            helper.assertTrue(caughtAt[0] >= 0 && caughtAt[0] <= 40,
+                    "Scooter did not catch up with the rabbit within 40 ticks (caught at " + caughtAt[0] + ")");
+            helper.assertTrue(travelled[0] > 1.5,
+                    "Scooter stood still by the rabbit (moved " + travelled[0] + " blocks in the last 2.5 s)");
+            long barks = heard.stream().filter(Scooter.BARK.location()::equals).count();
+            long growls = heard.stream().filter(Scooter.GROWL.location()::equals).count();
+            helper.assertTrue(barks >= 6, "only " + barks + " barks in 11 s of chasing");
+            helper.assertTrue(growls >= 2, "only " + growls + " growls in 11 s of chasing");
+            // Still in full cry after 8.5 s: the chase has no time limit.
+            helper.assertTrue(lateNoises[0] >= 2, "only " + lateNoises[0] + " barks or growls after 8.5 s");
+            helper.succeed();
+        });
+    }
+
+    /** He lets go when his owner is far away, then rests a few seconds before the next chase. */
+    @GameTest(padding = PADDING, maxTicks = 100)
+    public void chaseLetsGoWhenOwnerIsFarThenRests(GameTestHelper helper) {
+        ServerPlayer owner = helper.makeMockServerPlayerInLevel();
+        floor(helper);
+        placeOwner(helper, owner, new Vec3(1.5, 1.0, 1.5));
+        Wolf scooter = makeScooter(helper, owner, new Vec3(1.5, 1.0, 4.5));
+        scooter.setNoAi(true); // only the goal under test acts
+        ScooterTricks.perform(scooter, ScooterTricks.Command.UP);
+        helper.spawnWithNoFreeWill(EntityTypes.RABBIT, new Vec3(6.5, 1.0, 4.5));
+        helper.runBeforeTestEnd(() -> helper.getLevel().getServer().getPlayerList().remove(owner));
+        ScooterChaseGoal chase = new ScooterChaseGoal(scooter);
+        helper.assertTrue(chase.canStart(), "control: the chase did not start");
+        chase.start();
+        placeOwner(helper, owner, new Vec3(1.5, 1.0, 4.5 + ScooterChaseGoal.OWNER_RANGE + 2.0));
+        helper.assertFalse(chase.canContinueToUse(), "the chase went on with his owner far away");
+        chase.stop();
+        placeOwner(helper, owner, new Vec3(1.5, 1.0, 1.5));
+        helper.assertFalse(chase.canStart(), "a new chase started without the rest");
+        helper.runAfterDelay(ScooterChaseGoal.COOLDOWN_TICKS + 1, () -> {
+            helper.assertTrue(chase.canStart(), "no new chase after the rest");
             helper.succeed();
         });
     }
@@ -713,9 +769,11 @@ public class ScooterGameTests {
             helper.assertFalse(new ScooterChaseGoal(scooter).canStart(), "chase started for a tamed cat");
             pet.discard();
 
-            Cat stray = helper.spawnWithNoFreeWill(EntityTypes.CAT, quarryAt);
-            helper.assertTrue(new ScooterChaseGoal(scooter).canStart(), "no chase for an untamed cat");
-            stray.discard();
+            for (EntityType<? extends Mob> type : List.of(EntityTypes.CAT, EntityTypes.FOX, EntityTypes.CHICKEN)) {
+                Mob other = helper.spawnWithNoFreeWill(type, quarryAt);
+                helper.assertFalse(new ScooterChaseGoal(scooter).canStart(), "chase started for a " + type);
+                other.discard();
+            }
 
             LivingEntity sheep = helper.spawnWithNoFreeWill(EntityTypes.SHEEP, quarryAt);
             helper.assertFalse(new ScooterChaseGoal(scooter).canStart(), "chase started for a sheep");
@@ -723,10 +781,6 @@ public class ScooterGameTests {
 
             Rabbit rabbit = helper.spawnWithNoFreeWill(EntityTypes.RABBIT, quarryAt);
             helper.assertTrue(new ScooterChaseGoal(scooter).canStart(), "control: no chase for a rabbit");
-
-            scooter.setTarget(rabbit);
-            helper.assertFalse(new ScooterChaseGoal(scooter).canStart(), "chase started while he had a target");
-            scooter.setTarget(null);
 
             scooter.setLeashedTo(owner, false);
             helper.assertFalse(new ScooterChaseGoal(scooter).canStart(), "chase started while leashed");
@@ -862,6 +916,147 @@ public class ScooterGameTests {
         helper.succeed();
     }
 
+    // -------------------------------------------------------------- no harm
+
+    /**
+     * When a mob hurts his owner, a plain wolf goes for it; Scooter does not. Husks, not
+     * zombies, because zombies burn in daylight and that would blur the health check.
+     */
+    @GameTest(padding = PADDING, maxTicks = 60)
+    public void neverDefendsHisOwnerByAttacking(GameTestHelper helper) {
+        floor(helper);
+        ServerPlayer scootersOwner = vulnerableOwner(helper, new Vec3(1.5, 1.0, 1.5));
+        ServerPlayer wolfsOwner = vulnerableOwner(helper, new Vec3(6.5, 1.0, 6.5));
+        helper.runBeforeTestEnd(() -> {
+            helper.getLevel().getServer().getPlayerList().remove(scootersOwner);
+            helper.getLevel().getServer().getPlayerList().remove(wolfsOwner);
+        });
+        Wolf scooter = makeScooter(helper, scootersOwner, new Vec3(1.5, 1.0, 3.5));
+        ScooterTricks.perform(scooter, ScooterTricks.Command.UP);
+        Wolf control = tameWolf(helper, wolfsOwner, new Vec3(6.5, 1.0, 4.5));
+        Mob zombieA = helper.spawnWithNoFreeWill(EntityTypes.HUSK, new Vec3(3.5, 1.0, 1.5));
+        Mob zombieB = helper.spawnWithNoFreeWill(EntityTypes.HUSK, new Vec3(4.5, 1.0, 6.5));
+        float health = zombieA.getHealth();
+        ServerLevel level = helper.getLevel();
+        scootersOwner.hurtServer(level, level.damageSources().mobAttack(zombieA), 1.0F);
+        wolfsOwner.hurtServer(level, level.damageSources().mobAttack(zombieB), 1.0F);
+        helper.assertTrue(scootersOwner.getLastHurtByMob() == zombieA, "control: the owner was not hurt by the zombie");
+        helper.runAtTickTime(40, () -> {
+            helper.assertTrue(wentFor(control, zombieB), "control: the plain wolf did not go for the husk");
+            helper.assertTrue(scooter.getTarget() == null, "Scooter has a target: " + scooter.getTarget());
+            helper.assertValueEqual(zombieA.getHealth(), health, "the health of the zombie that hurt his owner");
+            helper.succeed();
+        });
+    }
+
+    /** When his owner hits a mob, a plain wolf joins in; Scooter does not. */
+    @GameTest(padding = PADDING, maxTicks = 60)
+    public void neverJoinsHisOwnersFight(GameTestHelper helper) {
+        floor(helper);
+        ServerPlayer scootersOwner = vulnerableOwner(helper, new Vec3(1.5, 1.0, 1.5));
+        ServerPlayer wolfsOwner = vulnerableOwner(helper, new Vec3(6.5, 1.0, 6.5));
+        helper.runBeforeTestEnd(() -> {
+            helper.getLevel().getServer().getPlayerList().remove(scootersOwner);
+            helper.getLevel().getServer().getPlayerList().remove(wolfsOwner);
+        });
+        Wolf scooter = makeScooter(helper, scootersOwner, new Vec3(1.5, 1.0, 3.5));
+        ScooterTricks.perform(scooter, ScooterTricks.Command.UP);
+        Wolf control = tameWolf(helper, wolfsOwner, new Vec3(6.5, 1.0, 4.5));
+        Mob sheepA = helper.spawnWithNoFreeWill(EntityTypes.SHEEP, new Vec3(3.5, 1.0, 1.5));
+        Mob sheepB = helper.spawnWithNoFreeWill(EntityTypes.SHEEP, new Vec3(4.5, 1.0, 6.5));
+        float health = sheepA.getHealth();
+        scootersOwner.setLastHurtMob(sheepA);
+        wolfsOwner.setLastHurtMob(sheepB);
+        helper.runAtTickTime(40, () -> {
+            helper.assertTrue(wentFor(control, sheepB), "control: the plain wolf did not join in");
+            helper.assertTrue(scooter.getTarget() == null, "Scooter has a target: " + scooter.getTarget());
+            helper.assertValueEqual(sheepA.getHealth(), health, "the health of the sheep his owner hit");
+            helper.succeed();
+        });
+    }
+
+    /** A mob that hits him (he takes no damage) or is recorded as his attacker gets no reply. */
+    @GameTest(padding = PADDING, maxTicks = 60)
+    public void neverRetaliates(GameTestHelper helper) {
+        floor(helper);
+        ServerLevel level = helper.getLevel();
+        ServerPlayer owner = (ServerPlayer) helper.makeMockServerPlayer(GameType.SURVIVAL);
+        Wolf scooter = makeScooter(helper, owner, new Vec3(1.5, 1.0, 1.5));
+        ScooterTricks.perform(scooter, ScooterTricks.Command.UP);
+        Wolf control = helper.spawn(EntityTypes.WOLF, new Vec3(6.5, 1.0, 6.5));
+        Mob zombieA = helper.spawnWithNoFreeWill(EntityTypes.HUSK, new Vec3(3.5, 1.0, 1.5));
+        Mob zombieB = helper.spawnWithNoFreeWill(EntityTypes.HUSK, new Vec3(4.5, 1.0, 6.5));
+        float health = zombieA.getHealth();
+        // A few ticks in, so the hurt timestamps are not 0 (which the goal reads as "nothing new").
+        helper.runAtTickTime(5, () -> {
+            helper.hurt(scooter, level.damageSources().mobAttack(zombieA), 4.0F);
+            scooter.setLastHurtByMob(zombieA); // as if the hit had landed
+            helper.hurt(control, level.damageSources().mobAttack(zombieB), 4.0F);
+        });
+        helper.runAtTickTime(40, () -> {
+            helper.assertTrue(wentFor(control, zombieB), "control: the plain wolf did not retaliate");
+            helper.assertTrue(scooter.getTarget() == null, "Scooter has a target: " + scooter.getTarget());
+            helper.assertFalse(scooter.isAngry(), "Scooter is angry");
+            helper.assertValueEqual(zombieA.getHealth(), health, "the health of the zombie that hit him");
+            helper.succeed();
+        });
+    }
+
+    /** The backstops: no target, no anger and no bite damage, even when asked directly. */
+    @GameTest(padding = PADDING)
+    public void cannotBeMadeToTargetAngerOrBite(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        ServerPlayer owner = (ServerPlayer) helper.makeMockServerPlayer(GameType.SURVIVAL);
+        Wolf scooter = makeScooter(helper, owner, new Vec3(1.5, 1.0, 1.5));
+        Wolf control = tameWolf(helper, owner, new Vec3(5.5, 1.0, 1.5));
+        Mob sheep = helper.spawnWithNoFreeWill(EntityTypes.SHEEP, new Vec3(3.5, 1.0, 1.5));
+        float health = sheep.getHealth();
+
+        control.setTarget(sheep);
+        helper.assertValueEqual(control.getTarget(), sheep, "control: a plain wolf's target");
+        scooter.setTarget(sheep);
+        helper.assertTrue(scooter.getTarget() == null, "setTarget gave Scooter a target");
+
+        control.setPersistentAngerEndTime(level.getGameTime() + 600);
+        helper.assertTrue(control.isAngry(), "control: a plain wolf did not get angry");
+        scooter.setPersistentAngerEndTime(level.getGameTime() + 600);
+        scooter.startPersistentAngerTimer();
+        helper.assertFalse(scooter.isAngry(), "Scooter got angry");
+        scooter.setPersistentAngerTarget(EntityReference.of(sheep));
+        helper.assertTrue(scooter.getPersistentAngerTarget() == null, "Scooter got an anger target");
+
+        helper.assertFalse(scooter.doHurtTarget(level, sheep), "Scooter's bite landed");
+        helper.assertValueEqual(sheep.getHealth(), health, "the sheep's health after Scooter's bite");
+        helper.assertTrue(control.doHurtTarget(level, sheep), "control: a plain wolf's bite missed");
+        helper.succeed();
+    }
+
+    /** True if the wolf is targeting the mob or has already bitten (or killed) it. */
+    private static boolean wentFor(Wolf wolf, Mob mob) {
+        return wolf.getTarget() == mob || mob.getHealth() < mob.getMaxHealth() || !mob.isAlive();
+    }
+
+    /**
+     * An in-level mock player that mobs can actually hurt and whose hurt/hit timestamps
+     * the wolf target goals notice: in-level mocks are creative, count as "client not
+     * loaded yet" (which makes a ServerPlayer invulnerable), and never tick, so their
+     * timestamps would stay 0, which the goals treat as "nothing new".
+     */
+    private static ServerPlayer vulnerableOwner(GameTestHelper helper, Vec3 relative) {
+        ServerPlayer owner = helper.makeMockServerPlayerInLevel();
+        owner.getAbilities().invulnerable = false;
+        owner.tickCount = 100;
+        try {
+            Method markLoaded = ServerGamePacketListenerImpl.class.getDeclaredMethod("markClientLoaded");
+            markLoaded.setAccessible(true);
+            markLoaded.invoke(owner.connection);
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException("cannot mark the mock player's client as loaded", e);
+        }
+        placeOwner(helper, owner, relative);
+        return owner;
+    }
+
     // ---------------------------------------------------------------- helpers
 
     /** Sound events sent to an in-level mock player since the last drain. */
@@ -924,7 +1119,7 @@ public class ScooterGameTests {
         helper.assertTrue(wolf.isOrderedToSit(), "not sitting");
         helper.assertValueEqual(wolf.getCustomName(), Component.literal(Scooter.NAME), "custom name");
         helper.assertTrue(wolf.isPermanentlyInvulnerable(), "not invulnerable");
-        helper.assertValueEqual(wolf.getAttribute(Attributes.SCALE).getBaseValue(), 1.0, "scale");
+        helper.assertValueEqual(wolf.getAttribute(Attributes.SCALE).getBaseValue(), 0.6, "scale");
         helper.assertTrue(wolf.isBaby(), "not a puppy");
         helper.assertTrue(wolf.isAgeLocked(), "not age-locked");
         helper.assertValueEqual(wolf.get(DataComponents.WOLF_VARIANT).unwrapKey().orElseThrow(), Scooter.VARIANT,
