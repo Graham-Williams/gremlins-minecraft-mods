@@ -1,5 +1,34 @@
 package com.grahamwilliams.gremlins.test;
 
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import com.grahamwilliams.gremlins.Gremlins;
+import com.grahamwilliams.gremlins.scooter.ScootersCollarItem;
+import io.netty.buffer.ByteBuf;
+import io.netty.buffer.Unpooled;
+import io.netty.channel.embedded.EmbeddedChannel;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.UncheckedIOException;
+import java.lang.reflect.Field;
+import java.nio.charset.StandardCharsets;
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.nbt.NbtOps;
+import net.minecraft.nbt.Tag;
+import net.minecraft.network.Connection;
+import net.minecraft.network.codec.ByteBufCodecs;
+import net.minecraft.network.protocol.game.ClientboundBundlePacket;
+import net.minecraft.network.protocol.game.ClientboundSoundPacket;
+import net.minecraft.network.protocol.game.ClientboundSystemChatPacket;
+import net.minecraft.resources.Identifier;
+import net.minecraft.server.network.ServerCommonPacketListenerImpl;
+import net.minecraft.tags.TagKey;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.item.SpawnEggItem;
 import com.grahamwilliams.gremlins.scooter.Scooter;
 import com.grahamwilliams.gremlins.scooter.ScooterChaseGoal;
 import com.grahamwilliams.gremlins.scooter.ScooterCommand;
@@ -73,6 +102,18 @@ public class ScooterGameTests {
         owner.snapTo(at.x, at.y, at.z, 90.0F, 0.0F);
         floor(helper);
 
+        // A wolf the level refuses (its UUID clashes with an existing entity): nothing is
+        // recorded and the collar is kept.
+        ItemStack refused = new ItemStack(Scooter.COLLAR);
+        Wolf clash = helper.spawn(EntityTypes.WOLF, new Vec3(6.5, 1.0, 6.5));
+        Wolf duplicate = EntityTypes.WOLF.create(level, EntitySpawnReason.MOB_SUMMONED);
+        duplicate.setUUID(clash.getUUID());
+        helper.assertValueEqual(ScootersCollarItem.summon(owner, refused, duplicate), InteractionResult.FAIL,
+                "collar use when the level refuses the wolf");
+        helper.assertValueEqual(refused.getCount(), 1, "collar count after a refused summon");
+        helper.assertFalse(record.exists(), "a refused summon was recorded");
+        clash.discard();
+
         // First use: summons him and is consumed.
         ItemStack collar = new ItemStack(Scooter.COLLAR);
         owner.setItemInHand(InteractionHand.MAIN_HAND, collar);
@@ -106,7 +147,7 @@ public class ScooterGameTests {
             CommandSourceStack op = capture(level, output)
                     .withEntity(recipient).withPermission(PermissionSet.ALL_PERMISSIONS);
             recipient.getInventory().clearContent();
-            String give = "gremlins scooter collar";
+            String give = "gremlins gift";
 
             level.getServer().getCommands().performPrefixedCommand(op, give);
             helper.assertValueEqual(output, List.of(ScooterCommand.GIVE_REFUSED), "give output while Scooter exists");
@@ -114,22 +155,67 @@ public class ScooterGameTests {
 
             level.getServer().getCommands().performPrefixedCommand(
                     capture(level, new ArrayList<>()).withPermission(PermissionSet.NO_PERMISSIONS),
-                    "gremlins scooter reset");
+                    "gremlins gift reset");
             helper.assertTrue(record.exists(), "a source with no permissions reset the record");
 
             output.clear();
-            level.getServer().getCommands().performPrefixedCommand(op, "gremlins scooter reset");
+            // Other operators must not see reset or give feedback: make the recipient an
+            // operator and watch its packets (the command's own source is the capture).
+            level.getServer().getPlayerList().op(recipient.nameAndId());
+            systemMessagesReceived(recipient); // drain
+            level.getServer().getCommands().performPrefixedCommand(op, "gremlins gift reset");
             helper.assertValueEqual(output, List.of(ScooterCommand.RESET_DONE), "reset output");
             helper.assertFalse(record.exists(), "reset did not clear the record");
 
             level.getServer().getCommands().performPrefixedCommand(op, give);
             helper.assertValueEqual(collarsHeld(recipient), 1, "collars given after reset");
+            helper.assertValueEqual(systemMessagesReceived(recipient), 0,
+                    "admin broadcasts another operator saw from reset and give");
+            output.clear();
+            level.getServer().getCommands().performPrefixedCommand(op, "weather clear");
+            helper.assertValueEqual(systemMessagesReceived(recipient), 1,
+                    "control: admin broadcasts another operator saw from /weather");
+            level.getServer().getPlayerList().deop(recipient.nameAndId());
+
+            // His death clears the record; another Scooter's death does not.
+            ItemStack again = new ItemStack(Scooter.COLLAR);
+            helper.assertValueEqual(ScootersCollarItem.summon(owner, again, EntityTypes.WOLF.create(
+                    level, EntitySpawnReason.MOB_SUMMONED)), InteractionResult.SUCCESS_SERVER, "summon after reset");
+            Wolf resummoned = (Wolf) level.getEntity(record.scooter().orElseThrow());
+            Wolf stray = makeScooter(helper, owner, new Vec3(5.5, 1.0, 5.5));
+            stray.kill(level);
+            helper.assertTrue(record.exists(), "an unrecorded Scooter's death cleared the record");
+            resummoned.kill(level);
+            helper.assertTrue(resummoned.isDeadOrDying(), "/kill did not kill him");
+            helper.assertFalse(record.exists(), "his death did not clear the record");
         } finally {
             level.getServer().getPlayerList().remove(recipient);
             record.clear();
             scooter.discard();
         }
         helper.succeed();
+    }
+
+    /** Nothing an operator browses before the handover names him. */
+    @GameTest
+    public void collarIsHiddenAndCommandsDoNotNameHim(GameTestHelper helper) {
+        TagKey<Item> hidden = TagKey.create(Registries.ITEM, Identifier.fromNamespaceAndPath("c", "hidden_from_recipe_viewers"));
+        helper.assertTrue(new ItemStack(Scooter.COLLAR).is(hidden), "the collar is not hidden from recipe viewers");
+        var root = helper.getLevel().getServer().getCommands().getDispatcher().getRoot().getChild(Gremlins.MOD_ID);
+        helper.assertTrue(root != null, "/gremlins is not registered");
+        List<String> literals = new ArrayList<>();
+        collectNames(root, literals);
+        helper.assertTrue(literals.contains("gift"), "control: /gremlins gift is missing from " + literals);
+        helper.assertTrue(literals.stream().noneMatch(name -> name.toLowerCase(java.util.Locale.ROOT).contains("scooter")),
+                "a /gremlins subcommand names him: " + literals);
+        helper.succeed();
+    }
+
+    private static void collectNames(com.mojang.brigadier.tree.CommandNode<?> node, List<String> names) {
+        for (var child : node.getChildren()) {
+            names.add(child.getName());
+            collectNames(child, names);
+        }
     }
 
     @GameTest
@@ -190,22 +276,85 @@ public class ScooterGameTests {
     }
 
     @GameTest(padding = PADDING)
-    public void scooterIgnoresPlayerLavaAndFallDamage(GameTestHelper helper) {
+    public void wolfSpawnEggOnScooterMakesNoPuppy(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        ServerPlayer owner = (ServerPlayer) helper.makeMockServerPlayer(GameType.SURVIVAL);
+        Wolf scooter = makeScooter(helper, owner, new Vec3(2.5, 1.0, 2.5));
+        Wolf plain = tameWolf(helper, owner, new Vec3(5.5, 1.0, 2.5));
+        Vec3 at = scooter.position();
+        helper.assertTrue(SpawnEggItem.spawnOffspringFromSpawnEgg(owner, plain, EntityTypes.WOLF, level,
+                plain.position(), new ItemStack(Items.WOLF_SPAWN_EGG)).isPresent(),
+                "control: a wolf spawn egg on a plain wolf made no puppy");
+        helper.assertTrue(SpawnEggItem.spawnOffspringFromSpawnEgg(owner, scooter, EntityTypes.WOLF, level,
+                at, new ItemStack(Items.WOLF_SPAWN_EGG)).isEmpty(), "a wolf spawn egg on Scooter made a puppy");
+        helper.succeed();
+    }
+
+    @GameTest
+    public void recordRoundTripsAndMarksItselfDirty(GameTestHelper helper) {
+        ScooterRecord record = ScooterRecord.TYPE.constructor().get();
+        helper.assertFalse(record.isDirty(), "a new record is dirty");
+        UUID id = UUID.randomUUID();
+        record.set(id);
+        helper.assertTrue(record.isDirty(), "set did not mark the record dirty");
+        Tag saved = ScooterRecord.TYPE.codec().encodeStart(NbtOps.INSTANCE, record).getOrThrow();
+        ScooterRecord loaded = ScooterRecord.TYPE.codec().parse(NbtOps.INSTANCE, saved).getOrThrow();
+        helper.assertValueEqual(loaded.scooter(), Optional.of(id), "reloaded record");
+
+        record.setDirty(false);
+        record.clear();
+        helper.assertTrue(record.isDirty(), "clear did not mark the record dirty");
+        Tag empty = ScooterRecord.TYPE.codec().encodeStart(NbtOps.INSTANCE, record).getOrThrow();
+        helper.assertValueEqual(ScooterRecord.TYPE.codec().parse(NbtOps.INSTANCE, empty).getOrThrow().scooter(),
+                Optional.empty(), "reloaded empty record");
+        helper.succeed();
+    }
+
+    @GameTest
+    public void stateCodecsTolerateBadData(GameTestHelper helper) {
+        CompoundTag bad = new CompoundTag();
+        bad.putString("trick", "juggle");
+        helper.assertValueEqual(ScooterState.CODEC.parse(NbtOps.INSTANCE, bad).getOrThrow(), ScooterState.IDLE,
+                "state with an unknown trick and no start tick");
+        CompoundTag good = new CompoundTag();
+        good.putString("trick", "roll_over");
+        good.putLong("start_tick", 7L);
+        helper.assertValueEqual(ScooterState.CODEC.parse(NbtOps.INSTANCE, good).getOrThrow(),
+                new ScooterState(Trick.ROLL_OVER, 7L), "control: a good state");
+
+        ByteBuf buf = Unpooled.buffer();
+        ByteBufCodecs.VAR_INT.encode(buf, 99);
+        helper.assertValueEqual(Trick.STREAM_CODEC.decode(buf), Trick.NONE, "trick id 99 from the network");
+        ByteBuf ok = Unpooled.buffer();
+        Trick.STREAM_CODEC.encode(ok, Trick.LIE_DOWN);
+        helper.assertValueEqual(Trick.STREAM_CODEC.decode(ok), Trick.LIE_DOWN, "control: a good trick id");
+        helper.succeed();
+    }
+
+    @GameTest(padding = PADDING)
+    public void scooterIgnoresPlayerCreativeLavaAndFallDamage(GameTestHelper helper) {
         ServerLevel level = helper.getLevel();
         Player attacker = helper.makeMockServerPlayer(GameType.SURVIVAL);
+        Player creative = helper.makeMockServerPlayer(GameType.CREATIVE);
         ServerPlayer owner = (ServerPlayer) helper.makeMockServerPlayer(GameType.SURVIVAL);
         Wolf scooter = makeScooter(helper, owner, new Vec3(2.5, 1.0, 2.5));
         Wolf control = tameWolf(helper, owner, new Vec3(5.5, 1.0, 2.5));
+        control.setPermanentlyInvulnerable(true);
+        helper.assertTrue(level.damageSources().playerAttack(creative).isCreativePlayer(),
+                "control: the creative attacker's damage is not marked creative");
         float full = scooter.getHealth();
         for (var source : List.of(
                 level.damageSources().playerAttack(attacker),
+                level.damageSources().playerAttack(creative),
                 level.damageSources().lava(),
                 level.damageSources().fall())) {
             helper.hurt(scooter, source, 5.0F);
             helper.assertValueEqual(scooter.getHealth(), full, "Scooter's health after " + source.getMsgId());
         }
-        helper.hurt(control, level.damageSources().playerAttack(attacker), 5.0F);
-        helper.assertTrue(control.getHealth() < control.getMaxHealth(), "control: a plain wolf took no player damage");
+        // Control: vanilla lets a creative player hurt an invulnerable wolf.
+        helper.hurt(control, level.damageSources().playerAttack(creative), 5.0F);
+        helper.assertTrue(control.getHealth() < control.getMaxHealth(),
+                "control: a creative player could not hurt an invulnerable plain wolf");
         helper.succeed();
     }
 
@@ -382,12 +531,48 @@ public class ScooterGameTests {
     }
 
     @GameTest(padding = PADDING)
+    public void spectatorsAreIgnored(GameTestHelper helper) {
+        ServerPlayer owner = (ServerPlayer) helper.makeMockServerPlayer(GameType.SURVIVAL);
+        Wolf scooter = makeScooter(helper, owner, new Vec3(2.5, 1.0, 2.5));
+        ServerPlayer spectator = (ServerPlayer) helper.makeMockServerPlayer(GameType.SPECTATOR);
+        Vec3 at = helper.absoluteVec(new Vec3(5.5, 1.0, 2.5));
+        spectator.snapTo(at.x, at.y, at.z, 90.0F, 0.0F);
+        reset(scooter, false);
+        ScooterTricks.onChat(spectator, "roll over");
+        assertTrick(helper, scooter, Trick.NONE, "roll over from a spectator");
+        ServerPlayer player = speakerLookingAt(helper, scooter, new Vec3(5.5, 1.0, 2.5));
+        say(scooter, player, "roll over");
+        assertTrick(helper, scooter, Trick.ROLL_OVER, "control: roll over from a player");
+        helper.succeed();
+    }
+
+    @GameTest(padding = PADDING, maxTicks = 60)
+    public void eachSpeakerHasACooldown(GameTestHelper helper) {
+        ServerPlayer owner = (ServerPlayer) helper.makeMockServerPlayer(GameType.SURVIVAL);
+        Wolf scooter = makeScooter(helper, owner, new Vec3(2.5, 1.0, 2.5));
+        ServerPlayer first = speakerLookingAt(helper, scooter, new Vec3(5.5, 1.0, 2.5));
+        ServerPlayer second = speakerLookingAt(helper, scooter, new Vec3(5.5, 1.0, 4.5));
+        reset(scooter, false);
+        say(scooter, first, "sit");
+        ScooterTricks.onChat(first, "up"); // straight after: ignored
+        helper.assertTrue(scooter.isOrderedToSit(), "a second command inside the cooldown was obeyed");
+        ScooterTricks.onChat(second, "up"); // someone else: obeyed
+        helper.assertFalse(scooter.isOrderedToSit(), "another speaker was blocked by the first one's cooldown");
+        helper.runAfterDelay(ScooterTricks.SPEAKER_COOLDOWN_TICKS + 1, () -> {
+            ScooterTricks.onChat(first, "sit");
+            helper.assertTrue(scooter.isOrderedToSit(), "the first speaker was still blocked after the cooldown");
+            helper.succeed();
+        });
+    }
+
+    @GameTest(padding = PADDING)
     public void plainWolfIgnoresChat(GameTestHelper helper) {
         ServerPlayer owner = (ServerPlayer) helper.makeMockServerPlayer(GameType.SURVIVAL);
         Wolf wolf = tameWolf(helper, owner, new Vec3(2.5, 1.0, 2.5));
         wolf.setOrderedToSit(false);
         ServerPlayer speaker = speakerLookingAt(helper, wolf, new Vec3(5.5, 1.0, 2.5));
         for (String phrase : List.of("bang bang", "roll over", "lie down", "sit", "speak")) {
+            ScooterTricks.clearCooldown(speaker.getUUID());
             ScooterTricks.onChat(speaker, phrase);
         }
         helper.assertFalse(wolf.isOrderedToSit(), "a plain wolf obeyed 'sit' or 'lie down'");
@@ -481,35 +666,43 @@ public class ScooterGameTests {
 
             Cat pet = helper.spawnWithNoFreeWill(EntityTypes.CAT, quarryAt);
             pet.tame(owner);
-            helper.assertFalse(new ScooterChaseGoal(scooter).canUse(), "chase started for a tamed cat");
+            helper.assertFalse(new ScooterChaseGoal(scooter).canStart(), "chase started for a tamed cat");
             pet.discard();
 
             Cat stray = helper.spawnWithNoFreeWill(EntityTypes.CAT, quarryAt);
-            helper.assertTrue(new ScooterChaseGoal(scooter).canUse(), "no chase for an untamed cat");
+            helper.assertTrue(new ScooterChaseGoal(scooter).canStart(), "no chase for an untamed cat");
             stray.discard();
 
             LivingEntity sheep = helper.spawnWithNoFreeWill(EntityTypes.SHEEP, quarryAt);
-            helper.assertFalse(new ScooterChaseGoal(scooter).canUse(), "chase started for a sheep");
+            helper.assertFalse(new ScooterChaseGoal(scooter).canStart(), "chase started for a sheep");
             sheep.discard();
 
             Rabbit rabbit = helper.spawnWithNoFreeWill(EntityTypes.RABBIT, quarryAt);
-            helper.assertTrue(new ScooterChaseGoal(scooter).canUse(), "control: no chase for a rabbit");
+            helper.assertTrue(new ScooterChaseGoal(scooter).canStart(), "control: no chase for a rabbit");
+
+            scooter.setTarget(rabbit);
+            helper.assertFalse(new ScooterChaseGoal(scooter).canStart(), "chase started while he had a target");
+            scooter.setTarget(null);
+
+            scooter.setLeashedTo(owner, false);
+            helper.assertFalse(new ScooterChaseGoal(scooter).canStart(), "chase started while leashed");
+            scooter.removeLeash();
 
             reset(scooter, true);
-            helper.assertFalse(new ScooterChaseGoal(scooter).canUse(), "chase started while sitting");
+            helper.assertFalse(new ScooterChaseGoal(scooter).canStart(), "chase started while sitting");
             reset(scooter, false);
 
             Scooter.setState(scooter, new ScooterState(Trick.LIE_DOWN, helper.getLevel().getGameTime()));
-            helper.assertFalse(new ScooterChaseGoal(scooter).canUse(), "chase started while lying down");
+            helper.assertFalse(new ScooterChaseGoal(scooter).canStart(), "chase started while lying down");
             reset(scooter, false);
 
             placeOwner(helper, owner, new Vec3(1.5, 1.0, 1.5 + ScooterChaseGoal.OWNER_RANGE + 5.0));
-            helper.assertFalse(new ScooterChaseGoal(scooter).canUse(), "chase started with the owner far away");
+            helper.assertFalse(new ScooterChaseGoal(scooter).canStart(), "chase started with the owner far away");
             placeOwner(helper, owner, new Vec3(1.5, 1.0, 1.5));
 
             Wolf plain = tameWolf(helper, owner, new Vec3(1.5, 1.0, 6.5));
             plain.setOrderedToSit(false);
-            helper.assertFalse(new ScooterChaseGoal(plain).canUse(), "a plain wolf started a chase");
+            helper.assertFalse(new ScooterChaseGoal(plain).canStart(), "a plain wolf started a chase");
             rabbit.discard();
         } finally {
             helper.getLevel().getServer().getPlayerList().remove(owner);
@@ -517,7 +710,168 @@ public class ScooterGameTests {
         helper.succeed();
     }
 
+    @GameTest(padding = PADDING)
+    public void chaseNeedsLineOfSight(GameTestHelper helper) {
+        ServerPlayer owner = helper.makeMockServerPlayerInLevel();
+        try {
+            floor(helper);
+            placeOwner(helper, owner, new Vec3(1.5, 1.0, 1.5));
+            Wolf scooter = makeScooter(helper, owner, new Vec3(1.5, 1.0, 4.5));
+            ScooterTricks.perform(scooter, ScooterTricks.Command.UP);
+            // A rabbit walled in with stone on every side.
+            for (int x = 5; x <= 7; x++) {
+                for (int y = 1; y <= 3; y++) {
+                    for (int z = 3; z <= 5; z++) {
+                        if (x != 6 || y != 2 || z != 4) {
+                            helper.setBlock(x, y, z, Blocks.STONE);
+                        }
+                    }
+                }
+            }
+            Rabbit hidden = helper.spawnWithNoFreeWill(EntityTypes.RABBIT, new Vec3(6.5, 2.0, 4.5));
+            helper.assertFalse(new ScooterChaseGoal(scooter).canStart(), "chase started for a rabbit he cannot see");
+            Rabbit visible = helper.spawnWithNoFreeWill(EntityTypes.RABBIT, new Vec3(1.5, 1.0, 7.5));
+            helper.assertTrue(new ScooterChaseGoal(scooter).canStart(), "control: no chase for a rabbit in view");
+            hidden.discard();
+            visible.discard();
+        } finally {
+            helper.getLevel().getServer().getPlayerList().remove(owner);
+        }
+        helper.succeed();
+    }
+
+    @GameTest(padding = PADDING)
+    public void chaseGrowlsOnceAndStopsWhenToldToSit(GameTestHelper helper) {
+        ServerPlayer owner = helper.makeMockServerPlayerInLevel();
+        try {
+            floor(helper);
+            placeOwner(helper, owner, new Vec3(1.5, 1.0, 1.5));
+            Wolf scooter = makeScooter(helper, owner, new Vec3(1.5, 1.0, 4.5));
+            ScooterTricks.perform(scooter, ScooterTricks.Command.UP);
+            Rabbit rabbit = helper.spawnWithNoFreeWill(EntityTypes.RABBIT, new Vec3(6.5, 1.0, 4.5));
+            soundsHeard(owner); // drain
+
+            ScooterChaseGoal chase = new ScooterChaseGoal(scooter);
+            helper.assertTrue(chase.canStart(), "control: the chase did not start");
+            chase.start();
+            List<Identifier> heard = soundsHeard(owner);
+            helper.assertValueEqual(heard.stream().filter(Scooter.GROWL.location()::equals).count(), 1L,
+                    "growls heard as the chase started (heard " + heard + ")");
+            helper.assertTrue(chase.canContinueToUse(), "control: the chase stopped on its own");
+
+            ScooterTricks.perform(scooter, ScooterTricks.Command.SIT);
+            helper.assertFalse(chase.canContinueToUse(), "the chase went on after he was told to sit");
+            chase.stop();
+            rabbit.discard();
+        } finally {
+            helper.getLevel().getServer().getPlayerList().remove(owner);
+        }
+        helper.succeed();
+    }
+
+    @GameTest(padding = PADDING)
+    public void speakPlaysHisBark(GameTestHelper helper) {
+        ServerPlayer listener = helper.makeMockServerPlayerInLevel();
+        try {
+            placeOwner(helper, listener, new Vec3(5.5, 1.0, 2.5));
+            Wolf scooter = makeScooter(helper, listener, new Vec3(2.5, 1.0, 2.5));
+            soundsHeard(listener); // drain
+            ScooterTricks.perform(scooter, ScooterTricks.Command.SPEAK);
+            List<Identifier> heard = soundsHeard(listener);
+            helper.assertValueEqual(heard, List.of(Scooter.BARK.location()), "sounds heard after speak");
+        } finally {
+            helper.getLevel().getServer().getPlayerList().remove(listener);
+        }
+        helper.succeed();
+    }
+
+    /** sounds.json lists his own OGGs (all present) under vanilla subtitles, so no subtitle names him. */
+    @GameTest
+    public void soundsUseHisRecordingsAndVanillaSubtitles(GameTestHelper helper) {
+        JsonObject sounds = JsonParser.parseString(new String(readResource(helper, "assets/gremlins/sounds.json"),
+                StandardCharsets.UTF_8)).getAsJsonObject();
+        Map<String, List<String>> expected = Map.of(
+                "entity.scooter.bark", List.of("gremlins:entity/scooter/bark1", "gremlins:entity/scooter/bark2",
+                        "gremlins:entity/scooter/bark3"),
+                "entity.scooter.growl", List.of("gremlins:entity/scooter/growl"));
+        Map<String, String> subtitles = Map.of(
+                "entity.scooter.bark", "subtitles.entity.wolf.bark",
+                "entity.scooter.growl", "subtitles.entity.wolf.growl");
+        helper.assertValueEqual(sounds.keySet(), expected.keySet(), "sound events in sounds.json");
+        for (var entry : expected.entrySet()) {
+            JsonObject event = sounds.getAsJsonObject(entry.getKey());
+            List<String> files = new ArrayList<>();
+            event.getAsJsonArray("sounds").forEach(e -> files.add(e.getAsString()));
+            helper.assertValueEqual(files, entry.getValue(), "sounds of " + entry.getKey());
+            helper.assertValueEqual(event.get("subtitle").getAsString(), subtitles.get(entry.getKey()),
+                    "subtitle of " + entry.getKey());
+            for (String file : files) {
+                Identifier id = Identifier.parse(file);
+                byte[] ogg = readResource(helper, "assets/" + id.getNamespace() + "/sounds/" + id.getPath() + ".ogg");
+                helper.assertTrue(ogg.length > 64 && new String(ogg, 0, 4, StandardCharsets.US_ASCII).equals("OggS")
+                        && new String(ogg, 29, 6, StandardCharsets.US_ASCII).equals("vorbis"),
+                        file + " is not an Ogg Vorbis file");
+            }
+            helper.assertTrue(BuiltInRegistries.SOUND_EVENT.containsKey(Gremlins.id(entry.getKey())),
+                    "gremlins:" + entry.getKey() + " is not registered");
+        }
+        helper.succeed();
+    }
+
     // ---------------------------------------------------------------- helpers
+
+    /** Sound events sent to an in-level mock player since the last drain. */
+    private static List<Identifier> soundsHeard(ServerPlayer player) {
+        List<Identifier> heard = new ArrayList<>();
+        drainPackets(player).forEach(packet -> collectSounds(packet, heard));
+        return heard;
+    }
+
+    /** System chat messages sent to an in-level mock player since the last drain. */
+    private static int systemMessagesReceived(ServerPlayer player) {
+        return (int) drainPackets(player).stream().filter(ClientboundSystemChatPacket.class::isInstance).count();
+    }
+
+    /**
+     * Packets sent to an in-level mock player since the last call. Its connection sits on
+     * an EmbeddedChannel with no encoder, so outbound packets queue up as objects.
+     */
+    private static List<Object> drainPackets(ServerPlayer player) {
+        List<Object> packets = new ArrayList<>();
+        try {
+            Field connectionField = ServerCommonPacketListenerImpl.class.getDeclaredField("connection");
+            connectionField.setAccessible(true);
+            Connection connection = (Connection) connectionField.get(player.connection);
+            Field channelField = Connection.class.getDeclaredField("channel");
+            channelField.setAccessible(true);
+            EmbeddedChannel channel = (EmbeddedChannel) channelField.get(connection);
+            Object message;
+            while ((message = channel.readOutbound()) != null) {
+                packets.add(message);
+            }
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException("cannot read the mock player's packets", e);
+        }
+        return packets;
+    }
+
+    private static void collectSounds(Object packet, List<Identifier> heard) {
+        if (packet instanceof ClientboundSoundPacket sound) {
+            sound.getSound().unwrapKey().ifPresentOrElse(
+                    key -> heard.add(key.identifier()), () -> heard.add(sound.getSound().value().location()));
+        } else if (packet instanceof ClientboundBundlePacket bundle) {
+            bundle.subPackets().forEach(sub -> collectSounds(sub, heard));
+        }
+    }
+
+    private static byte[] readResource(GameTestHelper helper, String path) {
+        try (InputStream in = ScooterGameTests.class.getClassLoader().getResourceAsStream(path)) {
+            helper.assertTrue(in != null, path + " is not on the classpath");
+            return in.readAllBytes();
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
 
     private static void assertIsScooter(GameTestHelper helper, Wolf wolf, ServerPlayer owner) {
         helper.assertTrue(Scooter.isScooter(wolf), "not marked as Scooter");
@@ -564,7 +918,9 @@ public class ScooterGameTests {
         owner.snapTo(at.x, at.y, at.z, 0.0F, 0.0F);
     }
 
+    /** Says a message with the speaker's cooldown cleared first, so a test can issue several. */
     private static void say(Wolf scooter, ServerPlayer speaker, String message) {
+        ScooterTricks.clearCooldown(speaker.getUUID());
         ScooterTricks.onChat(speaker, message);
     }
 
@@ -620,9 +976,10 @@ public class ScooterGameTests {
                 return true;
             }
 
+            // True, like a real player or the console, so broadcasting feedback would reach other operators.
             @Override
             public boolean shouldInformAdmins() {
-                return false;
+                return true;
             }
         };
         return level.getServer().createCommandSourceStack().withSource(source);
