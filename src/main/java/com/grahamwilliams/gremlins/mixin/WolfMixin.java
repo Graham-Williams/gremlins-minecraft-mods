@@ -6,7 +6,9 @@ import com.grahamwilliams.gremlins.scooter.ScooterTrickGoal;
 import com.grahamwilliams.gremlins.scooter.ScooterTricks;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.AgeableMob;
+import net.minecraft.world.entity.EntityReference;
 import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.TamableAnimal;
 import net.minecraft.world.entity.animal.Animal;
 import net.minecraft.world.entity.animal.wolf.Wolf;
@@ -41,6 +43,22 @@ public abstract class WolfMixin extends TamableAnimal {
         Wolf self = (Wolf) (Object) this;
         if (!this.level().isClientSide() && Scooter.isScooter(self)) {
             ScooterTricks.tick(self);
+        }
+    }
+
+    /** Scooter never gets angry: no anger timer... */
+    @Inject(method = "setPersistentAngerEndTime", at = @At("HEAD"), cancellable = true)
+    private void gremlins$scooterNeverAngry(long endTime, CallbackInfo ci) {
+        if (endTime > 0 && Scooter.isScooter(this)) {
+            ci.cancel();
+        }
+    }
+
+    /** ...and no one to be angry at. */
+    @Inject(method = "setPersistentAngerTarget", at = @At("HEAD"), cancellable = true)
+    private void gremlins$scooterHasNoAngerTarget(EntityReference<LivingEntity> target, CallbackInfo ci) {
+        if (target != null && Scooter.isScooter(this)) {
+            ci.cancel();
         }
     }
 
