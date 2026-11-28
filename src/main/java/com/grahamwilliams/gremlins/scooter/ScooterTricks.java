@@ -1,7 +1,10 @@
 package com.grahamwilliams.gremlins.scooter;
 
 import com.grahamwilliams.gremlins.scooter.ScooterState.Trick;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.UUID;
 import java.util.Locale;
 import java.util.function.BiPredicate;
 import java.util.regex.Pattern;
@@ -22,6 +25,12 @@ public final class ScooterTricks {
 
     /** The speaker must be this close (blocks) and in the same level. */
     public static final double RANGE = 16.0;
+
+    /** After a speaker's command is acted on, their next one is ignored for this long. */
+    public static final int SPEAKER_COOLDOWN_TICKS = 40;
+
+    /** Server tick count of each speaker's last obeyed command. */
+    private static final Map<UUID, Integer> LAST_COMMAND = new HashMap<>();
 
     /** "bang bang" needs the speaker looking within this many degrees of him. */
     public static final double LOOK_CONE_DEGREES = 15.0;
@@ -48,18 +57,40 @@ public final class ScooterTricks {
                 condition != null ? condition : (speaker, wolf) -> true);
     }
 
-    /** Chat entry point: applies the message to every Scooter within range of the speaker. */
+    /**
+     * Chat entry point: applies the message to every Scooter within range of the speaker.
+     * Any player may command him except spectators; each speaker is limited to one
+     * obeyed command per {@link #SPEAKER_COOLDOWN_TICKS}.
+     */
     public static void onChat(ServerPlayer speaker, String message) {
+        if (speaker.isSpectator()) {
+            return;
+        }
+        int now = speaker.level().getServer().getTickCount();
+        Integer last = LAST_COMMAND.get(speaker.getUUID());
+        if (last != null && now - last < SPEAKER_COOLDOWN_TICKS) {
+            return;
+        }
         String text = message.toLowerCase(Locale.ROOT);
+        boolean obeyed = false;
         AABB area = speaker.getBoundingBox().inflate(RANGE);
         for (Wolf wolf : speaker.level().getEntitiesOfClass(Wolf.class, area, Scooter::isScooter)) {
             if (wolf.distanceTo(speaker) <= RANGE) {
-                hear(speaker, wolf, text);
+                obeyed |= hear(speaker, wolf, text);
             }
+        }
+        if (obeyed) {
+            LAST_COMMAND.put(speaker.getUUID(), now);
         }
     }
 
-    private static void hear(ServerPlayer speaker, Wolf wolf, String text) {
+    /** Forgets one speaker's cooldown (used by tests). */
+    public static void clearCooldown(UUID speaker) {
+        LAST_COMMAND.remove(speaker);
+    }
+
+    /** Returns true if he acted on the message. */
+    private static boolean hear(ServerPlayer speaker, Wolf wolf, String text) {
         long now = wolf.level().getGameTime();
         boolean busy = Scooter.state(wolf).isBusy(now);
         for (Phrase phrase : PHRASES) {
@@ -67,10 +98,12 @@ public final class ScooterTricks {
                 // Mid-flop or mid-roll, only another flop or roll gets through.
                 if (!busy || phrase.command == Command.BANG_BANG || phrase.command == Command.ROLL_OVER) {
                     perform(wolf, phrase.command);
+                    return true;
                 }
-                return;
+                return false;
             }
         }
+        return false;
     }
 
     /** Applies one command to Scooter, unconditionally. */
@@ -119,6 +152,11 @@ public final class ScooterTricks {
     public static void bark(Wolf wolf) {
         wolf.playSound(Scooter.BARK, ScooterPoseSpec.BARK_VOLUME,
                 ScooterPoseSpec.BARK_PITCH_MIN + wolf.getRandom().nextFloat() * ScooterPoseSpec.BARK_PITCH_SPREAD);
+    }
+
+    public static void growl(Wolf wolf) {
+        wolf.playSound(Scooter.GROWL, ScooterPoseSpec.GROWL_VOLUME,
+                ScooterPoseSpec.GROWL_PITCH_MIN + wolf.getRandom().nextFloat() * ScooterPoseSpec.GROWL_PITCH_SPREAD);
     }
 
     /**

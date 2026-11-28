@@ -13,17 +13,18 @@ import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.ItemStack;
 
 /**
- * Operator subcommands under {@code /gremlins}:
+ * Operator subcommands under {@code /gremlins}, named neutrally so an op's tab
+ * completion does not give the dog away:
  *
  * <ul>
- *   <li>{@code /gremlins scooter collar [player]}: gives one Scooter's Collar, refused if
- *       the world already has a Scooter.</li>
- *   <li>{@code /gremlins scooter reset}: forgets the recorded Scooter (recovery after a
- *       {@code /kill}); does not remove any entity.</li>
+ *   <li>{@code /gremlins gift [player]}: gives one Scooter's Collar, refused if the world
+ *       already has a Scooter.</li>
+ *   <li>{@code /gremlins gift reset}: forgets the recorded Scooter (recovery); does not
+ *       remove any entity.</li>
  * </ul>
  *
- * <p>The {@code scooter} node carries the permission check, so bare {@code /gremlins}
- * stays open to everyone. Brigadier merges this {@code gremlins} literal into the one
+ * <p>The {@code gift} node carries the permission check, so bare {@code /gremlins}
+ * stays open to everyone. Feedback is never broadcast to other operators. Brigadier merges this {@code gremlins} literal into the one
  * {@code GremlinsCommand} registers.
  */
 public final class ScooterCommand {
@@ -31,23 +32,22 @@ public final class ScooterCommand {
     }
 
     public static final String GIVE_REFUSED =
-            Scooter.NAME + " is already here; /gremlins scooter reset forgets him";
+            Scooter.NAME + " is already here; /gremlins gift reset forgets him";
     public static final String RESET_DONE = "Forgot the recorded " + Scooter.NAME;
 
     public static void init() {
         CommandRegistrationCallback.EVENT.register((dispatcher, registryAccess, environment) ->
                 dispatcher.register(Commands.literal(Gremlins.MOD_ID)
-                        .then(Commands.literal("scooter")
+                        .then(Commands.literal("gift")
                                 .requires(Commands.hasPermission(Commands.LEVEL_GAMEMASTERS))
-                                .then(Commands.literal("collar")
-                                        .executes(context -> giveCollar(
-                                                context.getSource(), context.getSource().getPlayerOrException()))
-                                        .then(Commands.argument("player", EntityArgument.player())
-                                                .executes(context -> giveCollar(
-                                                        context.getSource(),
-                                                        EntityArgument.getPlayer(context, "player")))))
+                                .executes(context -> giveCollar(
+                                        context.getSource(), context.getSource().getPlayerOrException()))
                                 .then(Commands.literal("reset")
-                                        .executes(context -> reset(context.getSource()))))));
+                                        .executes(context -> reset(context.getSource())))
+                                .then(Commands.argument("player", EntityArgument.player())
+                                        .executes(context -> giveCollar(
+                                                context.getSource(),
+                                                EntityArgument.getPlayer(context, "player")))))));
     }
 
     private static int giveCollar(CommandSourceStack source, ServerPlayer target) throws CommandSyntaxException {
@@ -72,7 +72,7 @@ public final class ScooterCommand {
 
     private static int reset(CommandSourceStack source) {
         ScooterRecord.get(source.getServer()).clear();
-        source.sendSuccess(() -> Component.literal(RESET_DONE), true);
+        source.sendSuccess(() -> Component.literal(RESET_DONE), false);
         return Command.SINGLE_SUCCESS;
     }
 }

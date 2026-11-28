@@ -4,11 +4,14 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
+import net.minecraft.world.entity.EntitySpawnReason;
+import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.animal.wolf.Wolf;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Scooter's Collar. Using it (in the air or on a block: the client falls back to a plain
@@ -29,18 +32,26 @@ public class ScootersCollarItem extends Item {
             // Client: the server decides; just show the use.
             return InteractionResult.SUCCESS;
         }
-        ScooterRecord record = ScooterRecord.get(serverPlayer.level().getServer());
+        return summon(serverPlayer, player.getItemInHand(hand),
+                EntityTypes.WOLF.create(serverPlayer.level(), EntitySpawnReason.MOB_SUMMONED));
+    }
+
+    /**
+     * The collar's server-side effect, with the wolf to become Scooter passed in. The
+     * record is set and the collar consumed only once the level has accepted him.
+     */
+    public static InteractionResult summon(ServerPlayer player, ItemStack collar, @Nullable Wolf candidate) {
+        ScooterRecord record = ScooterRecord.get(player.level().getServer());
         if (record.exists()) {
-            serverPlayer.sendOverlayMessage(Component.literal(ALREADY_HERE));
+            player.sendOverlayMessage(Component.literal(ALREADY_HERE));
             return InteractionResult.FAIL;
         }
-        Wolf scooter = Scooter.spawn(serverPlayer);
+        Wolf scooter = Scooter.spawn(player, candidate);
         if (scooter == null) {
             return InteractionResult.FAIL;
         }
         record.set(scooter.getUUID());
-        ItemStack stack = player.getItemInHand(hand);
-        stack.consume(1, player);
+        collar.consume(1, player);
         return InteractionResult.SUCCESS_SERVER;
     }
 }

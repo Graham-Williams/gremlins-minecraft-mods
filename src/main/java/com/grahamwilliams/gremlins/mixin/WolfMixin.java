@@ -4,6 +4,8 @@ import com.grahamwilliams.gremlins.scooter.Scooter;
 import com.grahamwilliams.gremlins.scooter.ScooterChaseGoal;
 import com.grahamwilliams.gremlins.scooter.ScooterTrickGoal;
 import com.grahamwilliams.gremlins.scooter.ScooterTricks;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.entity.AgeableMob;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.TamableAnimal;
 import net.minecraft.world.entity.animal.Animal;
@@ -39,6 +41,14 @@ public abstract class WolfMixin extends TamableAnimal {
         Wolf self = (Wolf) (Object) this;
         if (!this.level().isClientSide() && Scooter.isScooter(self)) {
             ScooterTricks.tick(self);
+        }
+    }
+
+    /** No offspring with Scooter as either parent (covers a spawn egg used on him). */
+    @Inject(method = "getBreedOffspring", at = @At("HEAD"), cancellable = true)
+    private void gremlins$scooterHasNoOffspring(ServerLevel level, AgeableMob partner, CallbackInfoReturnable<Wolf> cir) {
+        if (Scooter.isScooter(this) || Scooter.isScooter(partner)) {
+            cir.setReturnValue(null);
         }
     }
 

@@ -11,7 +11,7 @@ import org.jspecify.annotations.Nullable;
 
 /**
  * Scooter chases small animals ({@code #gremlins:scooter_chases}, minus tamed pets) for
- * fun: he sprints after one he can see, barking now and then, gives up after a while or
+ * fun: he growls once and sprints after one he can see, barking now and then, gives up after a while or
  * when it gets away, then trots back to his owner and rests before the next chase. He
  * never attacks: the goal only moves him, it never sets a target.
  *
@@ -24,6 +24,7 @@ public class ScooterChaseGoal extends Goal {
     public static final double SPEED = 1.5;
     public static final int MAX_CHASE_TICKS = 8 * 20;
     public static final int COOLDOWN_TICKS = 15 * 20;
+    public static final int MAX_SIGHT_CHECKS = 3;
 
     private final Wolf wolf;
     private @Nullable LivingEntity quarry;
@@ -43,7 +44,8 @@ public class ScooterChaseGoal extends Goal {
     }
 
     private boolean isFree() {
-        if (!Scooter.isScooter(wolf) || wolf.isOrderedToSit() || wolf.isInSittingPose() || wolf.isPassenger()) {
+        if (!Scooter.isScooter(wolf) || wolf.isOrderedToSit() || wolf.isInSittingPose() || wolf.isPassenger()
+                || wolf.isLeashed() || wolf.getTarget() != null) {
             return false;
         }
         Trick trick = Scooter.state(wolf).trick();
@@ -56,16 +58,30 @@ public class ScooterChaseGoal extends Goal {
 
     @Override
     public boolean canUse() {
+        // Look around only every few ticks, as vanilla target goals do.
+        if (wolf.getRandom().nextInt(reducedTickDelay(10)) != 0) {
+            return false;
+        }
+        return canStart();
+    }
+
+    /**
+     * {@link #canUse()} without the random throttle: true, with the quarry chosen, if he
+     * is free, rested, and can see quarry in range. Only the nearest
+     * {@link #MAX_SIGHT_CHECKS} candidates are ray-cast.
+     */
+    public boolean canStart() {
         if (wolf.level().getGameTime() < cooldownUntil || !isFree()) {
             return false;
         }
         quarry = wolf.level()
                 .getEntitiesOfClass(LivingEntity.class, wolf.getBoundingBox().inflate(SPOT_RANGE),
-                        entity -> isQuarry(entity)
-                                && wolf.distanceTo(entity) <= SPOT_RANGE
-                                && wolf.hasLineOfSight(entity))
+                        entity -> isQuarry(entity) && wolf.distanceTo(entity) <= SPOT_RANGE)
                 .stream()
-                .min(Comparator.comparingDouble(wolf::distanceToSqr))
+                .sorted(Comparator.comparingDouble(wolf::distanceToSqr))
+                .limit(MAX_SIGHT_CHECKS)
+                .filter(wolf::hasLineOfSight)
+                .findFirst()
                 .orElse(null);
         return quarry != null;
     }
@@ -83,7 +99,7 @@ public class ScooterChaseGoal extends Goal {
     @Override
     public void start() {
         chaseTicks = 0;
-        ScooterTricks.bark(wolf);
+        ScooterTricks.growl(wolf);
         wolf.getNavigation().moveTo(quarry, SPEED);
     }
 

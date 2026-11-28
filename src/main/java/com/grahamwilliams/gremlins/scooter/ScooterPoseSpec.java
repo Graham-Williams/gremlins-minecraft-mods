@@ -51,6 +51,11 @@ public final class ScooterPoseSpec {
     public static final float BARK_PITCH_SPREAD = 0.2F;
     public static final float BARK_VOLUME = 1.0F;
 
+    /** Growl (once, as a chase starts) pitch range and volume. */
+    public static final float GROWL_PITCH_MIN = 0.95F;
+    public static final float GROWL_PITCH_SPREAD = 0.1F;
+    public static final float GROWL_VOLUME = 1.0F;
+
     public static int ticks(float seconds) {
         return Math.round(seconds * 20.0F);
     }

@@ -4,6 +4,7 @@ import com.grahamwilliams.gremlins.Gremlins;
 import net.fabricmc.fabric.api.attachment.v1.AttachmentRegistry;
 import net.fabricmc.fabric.api.attachment.v1.AttachmentSyncPredicate;
 import net.fabricmc.fabric.api.attachment.v1.AttachmentType;
+import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
 import net.fabricmc.fabric.api.message.v1.ServerMessageEvents;
 import net.minecraft.core.Registry;
 import net.minecraft.core.component.DataComponents;
@@ -59,10 +60,16 @@ public final class Scooter {
     public static final TagKey<EntityType<?>> CHASES =
             TagKey.create(Registries.ENTITY_TYPE, Gremlins.id("scooter_chases"));
 
-    /** {@code gremlins:entity.scooter.bark}. */
-    public static final SoundEvent BARK = Registry.register(
-            BuiltInRegistries.SOUND_EVENT, Gremlins.id("entity.scooter.bark"),
-            SoundEvent.createVariableRangeEvent(Gremlins.id("entity.scooter.bark")));
+    /** {@code gremlins:entity.scooter.bark}: his own barks. */
+    public static final SoundEvent BARK = registerSound("entity.scooter.bark");
+
+    /** {@code gremlins:entity.scooter.growl}: played once as a chase starts. */
+    public static final SoundEvent GROWL = registerSound("entity.scooter.growl");
+
+    private static SoundEvent registerSound(String path) {
+        return Registry.register(BuiltInRegistries.SOUND_EVENT, Gremlins.id(path),
+                SoundEvent.createVariableRangeEvent(Gremlins.id(path)));
+    }
 
     /** Marks the wolf that is Scooter and carries his trick state; saved and synced to clients. */
     public static final AttachmentType<ScooterState> STATE = AttachmentRegistry.<ScooterState>builder()
@@ -85,6 +92,15 @@ public final class Scooter {
         // message to a FutureChain whose executor is the server, so no hop is needed.
         ServerMessageEvents.CHAT_MESSAGE.register((message, sender, params) ->
                 ScooterTricks.onChat(sender, message.signedContent()));
+        // If he dies anyway (/kill, the void), forget him so a new collar works.
+        ServerLivingEntityEvents.AFTER_DEATH.register((entity, damageSource) -> {
+            if (isScooter(entity) && entity.level() instanceof ServerLevel level) {
+                ScooterRecord record = ScooterRecord.get(level.getServer());
+                if (record.scooter().filter(entity.getUUID()::equals).isPresent()) {
+                    record.clear();
+                }
+            }
+        });
         // Debug only: nothing at INFO or above may name this module (see CLAUDE.md).
         Gremlins.LOGGER.debug("[Gremlins] companion module initialized");
     }
@@ -125,8 +141,15 @@ public final class Scooter {
 
     /** Creates Scooter at {@code owner}'s feet, facing the way they face, and adds him to the level. */
     public static @Nullable Wolf spawn(ServerPlayer owner) {
+        return spawn(owner, EntityTypes.WOLF.create(owner.level(), EntitySpawnReason.MOB_SUMMONED));
+    }
+
+    /**
+     * Turns {@code wolf} into Scooter at {@code owner}'s feet and adds him to the level.
+     * Returns null if there is no wolf or the level refused it (for example a UUID clash).
+     */
+    public static @Nullable Wolf spawn(ServerPlayer owner, @Nullable Wolf wolf) {
         ServerLevel level = owner.level();
-        Wolf wolf = EntityTypes.WOLF.create(level, EntitySpawnReason.MOB_SUMMONED);
         if (wolf == null) {
             return null;
         }
@@ -134,7 +157,6 @@ public final class Scooter {
         wolf.setYHeadRot(owner.getYRot());
         wolf.setYBodyRot(owner.getYRot());
         makeScooter(wolf, owner);
-        level.addFreshEntity(wolf);
-        return wolf;
+        return level.addFreshEntity(wolf) ? wolf : null;
     }
 }

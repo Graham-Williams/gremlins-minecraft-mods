@@ -5,6 +5,7 @@ import com.mojang.serialization.codecs.RecordCodecBuilder;
 import io.netty.buffer.ByteBuf;
 import net.minecraft.network.codec.ByteBufCodecs;
 import net.minecraft.network.codec.StreamCodec;
+import net.minecraft.util.ByIdMap;
 import net.minecraft.util.StringRepresentable;
 
 /**
@@ -17,9 +18,10 @@ import net.minecraft.util.StringRepresentable;
 public record ScooterState(Trick trick, long startTick) {
     public static final ScooterState IDLE = new ScooterState(Trick.NONE, 0L);
 
+    /** Lenient: an unknown or missing trick reads as NONE and a missing start as 0, so a bad save cannot lose the marker. */
     public static final Codec<ScooterState> CODEC = RecordCodecBuilder.create(instance -> instance.group(
-            Trick.CODEC.fieldOf("trick").forGetter(ScooterState::trick),
-            Codec.LONG.fieldOf("start_tick").forGetter(ScooterState::startTick)
+            Trick.CODEC.lenientOptionalFieldOf("trick", Trick.NONE).forGetter(ScooterState::trick),
+            Codec.LONG.lenientOptionalFieldOf("start_tick", 0L).forGetter(ScooterState::startTick)
     ).apply(instance, ScooterState::new));
 
     public static final StreamCodec<ByteBuf, ScooterState> STREAM_CODEC = StreamCodec.composite(
@@ -60,8 +62,9 @@ public record ScooterState(Trick trick, long startTick) {
         SPEAK("speak", ScooterPoseSpec.ticks(ScooterPoseSpec.SPEAK_SECONDS), false);
 
         public static final Codec<Trick> CODEC = StringRepresentable.fromEnum(Trick::values);
-        public static final StreamCodec<ByteBuf, Trick> STREAM_CODEC =
-                ByteBufCodecs.idMapper(i -> values()[i], Trick::ordinal);
+        /** Out-of-range ids decode as NONE rather than throwing. */
+        public static final StreamCodec<ByteBuf, Trick> STREAM_CODEC = ByteBufCodecs.idMapper(
+                ByIdMap.continuous(Trick::ordinal, values(), ByIdMap.OutOfBoundsStrategy.ZERO), Trick::ordinal);
 
         private final String name;
         public final int durationTicks;
