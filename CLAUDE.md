@@ -76,7 +76,7 @@ test fails**. Per-test results land in `build/gametest/junit.xml`; the run direc
   exactly one crown and environmental or mob kills drop none; `/gremlins` runs for a
   source with no permissions and prints the version from `mod_version`, and never
   names the Scooter module. Scooter (`ScooterGameTests`): the collar summons a tamed,
-  sitting, named, invulnerable, scale-0.6, age-locked puppy with the `gremlins:scooter` variant,
+  sitting, named, invulnerable, scale-1.1, age-locked puppy with the `gremlins:scooter` variant,
   the cute sound set and a red collar, and is consumed; a second collar and the give
   command are refused while he exists; reset is op-only and clears the record; the
   variant has no spawn conditions; state, scale, variant and invulnerability survive a
@@ -227,7 +227,7 @@ the recorded dog (recovery). His death also clears the record.
   spawns naturally); he wears the baby textures
   `textures/entity/wolf/scooter{,_tame,_angry}_baby.png` (32x32, `BabyWolfModel`
   layout); the adult 64x32 ones are kept but unused. The `cute` sound set, red collar,
-  `minecraft:scale` 0.6 on the puppy body (`Scooter.SCALE`).
+  `minecraft:scale` 1.1 on the puppy body (`Scooter.SCALE`).
 - **Long hair** (client only): `ScooterFurLayer` draws `ScooterFurModel`, zero-thickness
   planes on a copy of the baby wolf's part tree (so its own `setupAnim` poses them),
   with `scooter_fur_baby.png` (64x64, partial alpha) in `entityTranslucent`. Scooter

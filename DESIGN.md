@@ -320,7 +320,7 @@ and synced to every client. Every Scooter behaviour checks it; no other wolf cha
   off-face spot Fresh Animations uses for blinking) stay for completeness; he never
   uses them while he is age-locked. Sound set: vanilla `cute` (ambient, hurt and so
   on); his own bark and growl are separate events, below. Collar: red.
-- **Size:** `minecraft:scale` base **0.6** on the puppy body (`Scooter.SCALE`, the one
+- **Size:** `minecraft:scale` base **1.1** on the puppy body (`Scooter.SCALE`, the one
   place to tune it). Attribute bases are saved with the entity. The trick pose numbers
   are in model pixels inside the entity-scale transform, so they scale with him and
   need no change when the scale does.

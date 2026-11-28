@@ -1119,7 +1119,7 @@ public class ScooterGameTests {
         helper.assertTrue(wolf.isOrderedToSit(), "not sitting");
         helper.assertValueEqual(wolf.getCustomName(), Component.literal(Scooter.NAME), "custom name");
         helper.assertTrue(wolf.isPermanentlyInvulnerable(), "not invulnerable");
-        helper.assertValueEqual(wolf.getAttribute(Attributes.SCALE).getBaseValue(), 0.6, "scale");
+        helper.assertValueEqual(wolf.getAttribute(Attributes.SCALE).getBaseValue(), 1.1, "scale");
         helper.assertTrue(wolf.isBaby(), "not a puppy");
         helper.assertTrue(wolf.isAgeLocked(), "not age-locked");
         helper.assertValueEqual(wolf.get(DataComponents.WOLF_VARIANT).unwrapKey().orElseThrow(), Scooter.VARIANT,

@@ -49,7 +49,7 @@ public final class Scooter {
     public static final String NAME = "Scooter";
 
     /** Base value of the {@code minecraft:scale} attribute, applied to the puppy body. */
-    public static final double SCALE = 0.6;
+    public static final double SCALE = 1.1;
 
     public static final ResourceKey<WolfVariant> VARIANT =
             ResourceKey.create(Registries.WOLF_VARIANT, Gremlins.id("scooter"));
