@@ -21,6 +21,9 @@ public record ScooterPose(Trick trick, float elapsed) {
 
     public static final RenderStateDataKey<ScooterPose> KEY = RenderStateDataKey.create(() -> "gremlins:scooter_pose");
 
+    /** Whether the wolf being drawn is Scooter (set for every wolf, so a reused state is never stale). */
+    public static final RenderStateDataKey<Boolean> IS_SCOOTER = RenderStateDataKey.create(() -> "gremlins:is_scooter");
+
     private static final float PX = 1.0F / 16.0F;
 
     /** True while the model must be in its standing pose even if he is ordered to sit. */

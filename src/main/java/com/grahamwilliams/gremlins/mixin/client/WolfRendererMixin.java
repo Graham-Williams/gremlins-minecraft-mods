@@ -17,7 +17,9 @@ public abstract class WolfRendererMixin {
     @Inject(method = "extractRenderState(Lnet/minecraft/world/entity/animal/wolf/Wolf;Lnet/minecraft/client/renderer/entity/state/WolfRenderState;F)V",
             at = @At("TAIL"))
     private void gremlins$extractScooterPose(Wolf wolf, WolfRenderState state, float partialTicks, CallbackInfo ci) {
-        if (!Scooter.isScooter(wolf)) {
+        boolean scooter = Scooter.isScooter(wolf);
+        state.setData(ScooterPose.IS_SCOOTER, scooter);
+        if (!scooter) {
             state.setData(ScooterPose.KEY, ScooterPose.NONE);
             return;
         }
