@@ -299,21 +299,41 @@ so a bad save or packet can never drop the marker.
 
 ### What makes a wolf Scooter
 
-He is a vanilla `Wolf`, so resource packs that replace the wolf model (Fresh
-Animations through EMF) still animate him. The marker is the Fabric data attachment
+He is a vanilla `Wolf` with the puppy (baby wolf) body. Fresh Animations replaces
+only the adult wolf model, not the baby one, so he renders with vanilla's
+`BabyWolfModel` whether or not that pack is loaded, and the hair planes (below) line
+up with it. The marker is the Fabric data attachment
 `gremlins:scooter` (`ScooterState`: current trick and its start game time), persistent
 and synced to every client. Every Scooter behaviour checks it; no other wolf changes.
 `Scooter.makeScooter` sets everything else:
 
+- **Puppy body, for good:** `setBaby(true)` plus vanilla's age lock (set through the
+  `AgeableMobAccessor` invoker). `AgeableMobMixin` keeps it that way for Scooter: the
+  golden dandelion (vanilla's age-lock toggle) does nothing to him and is not used up,
+  `setAgeLocked(false)` is ignored, and any `setAge` to adult age is ignored, so growth
+  ticks, feeding age-ups and `setBaby(false)` all leave him a puppy.
 - **Look:** wolf variant `gremlins:scooter` (`data/gremlins/wolf_variant/scooter.json`)
-  with an empty `spawn_conditions`, so variant selection never picks it; baby assets
-  point at vanilla's baby wolf textures by resource location. The textures are
-  64x32 in the vanilla wolf layout and also have eyes in the off-face spot Fresh
-  Animations samples for its blinking eye boxes (pupils at (12,11) and (15,11), whites
-  below). Sound set: vanilla `cute` (ambient, hurt and so on); his own bark and growl
+  with an empty `spawn_conditions`, so variant selection never picks it. The baby
+  assets `textures/entity/wolf/scooter{,_tame,_angry}_baby.png` (32x32,
+  `BabyWolfModel` layout) are what he wears. The adult assets
+  `scooter{,_tame,_angry}.png` (64x32, vanilla wolf layout, with eyes also in the
+  off-face spot Fresh Animations uses for blinking) stay for completeness; he never
+  uses them while he is age-locked. Sound set: vanilla `cute` (ambient, hurt and so on); his own bark and growl
   are separate events, below. Collar: red.
-- **Size:** `minecraft:scale` base **0.6** (terrier-sized). Attribute bases are saved
-  with the entity, so it persists.
+- **Size:** `minecraft:scale` base **1.0** (`Scooter.SCALE`, the one place to tune
+  it); the puppy body is already small. Attribute bases are saved with the entity.
+- **Long hair (client only):** `ScooterFurLayer`, a render layer on the wolf renderer
+  registered through Fabric's `LivingEntityRenderLayerRegistrationCallback`, draws
+  `ScooterFurModel`: 15 zero-thickness cuboids hung off the baby wolf's head, body,
+  legs and tail, textured with `scooter_fur_baby.png` (64x64, partial alpha) in the
+  `entityTranslucent` render type, because the bangs over his eyes are partly
+  see-through. The model is a `BabyWolfModel` with the same part names and pivots, so
+  the inherited `setupAnim` poses the hair exactly like the body (walking, sitting,
+  head turns, tail), and it is drawn inside the same pose stack, so tricks move it too.
+  It draws only when the render state is marked as Scooter (`ScooterPose.IS_SCOOTER`,
+  set for every wolf by `WolfRendererMixin`), he has the puppy body, and he is not
+  invisible. The plane coordinates come from the approved preview's `fur.json`
+  ("baby" set) and are hard-coded in `ScooterFurModel`.
 - **Invulnerable:** `setPermanentlyInvulnerable(true)` (26.3 renamed `setInvulnerable`).
   Vanilla still lets creative-mode players hurt invulnerable entities, so
   `EntityMixin` makes `isInvulnerableToBase` true for Scooter against anything that
@@ -358,8 +378,9 @@ the partial tick, so motion is smooth) into the render state through Fabric's
 `setupRotations`, after the body-yaw rotation and inside the entity-scale transform.
 Pose-stack transforms apply before the model, so they stack on top of an EMF model's
 own animation, as vanilla's death tip-over and upside-down flip do. Rolls turn about
-his long (Z) axis around a pivot 10 px up, dropping up to 7 px when on his side or
-back; lie down lowers him 7 px so the legs sink into the floor. Every number (pivot,
+his long (Z) axis around a pivot 5 px up, dropping up to 3 px when on his side or
+back; lie down lowers him 3 px so the legs sink into the floor (numbers for the puppy
+body). Every number (pivot,
 drops, angles, timings, easing) is in `ScooterPoseSpec`, shared with the server for
 trick durations; `poseCurvesHitTheirKeyFrames` pins the key frames.
 

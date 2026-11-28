@@ -76,7 +76,7 @@ test fails**. Per-test results land in `build/gametest/junit.xml`; the run direc
   exactly one crown and environmental or mob kills drop none; `/gremlins` runs for a
   source with no permissions and prints the version from `mod_version`, and never
   names the Scooter module. Scooter (`ScooterGameTests`): the collar summons a tamed,
-  sitting, named, invulnerable, 0.6-scale Scooter with the `gremlins:scooter` variant,
+  sitting, named, invulnerable, scale-1.0, age-locked puppy with the `gremlins:scooter` variant,
   the cute sound set and a red collar, and is consumed; a second collar and the give
   command are refused while he exists; reset is op-only and clears the record; the
   variant has no spawn conditions; state, scale, variant and invulnerability survive a
@@ -87,7 +87,9 @@ test fails**. Per-test results land in `build/gametest/junit.xml`; the run direc
   chase goal only starts for visible, untamed quarry near a free (unleashed,
   untargeting) Scooter with his owner close, growls once, stops when he is told to
   sit, and he catches a rabbit without hurting it; speak sends his bark; sounds.json
-  lists his OGGs under vanilla subtitles; a wolf spawn egg on him makes no puppy;
+  lists his OGGs under vanilla subtitles; a wolf spawn egg on him makes no puppy; he
+  stays a puppy through growth ticks, `ageUp`, `setBaby(false)` and an attempted
+  unlock, and a golden dandelion neither unlocks him nor gets used up;
   creative players cannot hurt him; his death clears the record; a refused spawn
   neither records him nor uses the collar; give/reset never broadcast to other ops;
   the record codec round-trips and marks itself dirty; the state codecs tolerate bad
@@ -110,7 +112,9 @@ test fails**. Per-test results land in `build/gametest/junit.xml`; the run direc
 - **Client game test** (`test/client/ScooterClientGameTest`, `fabric-client-gametest`
   entrypoint): `./gradlew runClientGameTest` opens a real client, spawns Scooter,
   freezes ticking and saves one screenshot per pose to `build/scooter-screenshots/`.
-  It asserts nothing about pixels; it exists so a person can look. Loom does not hook
+  It also asserts that the hair layer is registered on the wolf renderer and draws for
+  Scooter's puppy body but not for a plain puppy or while he is invisible. It asserts
+  nothing about pixels; the screenshots are for a person to look at. Loom does not hook
   it into `check`, so `./gradlew build` stays headless.
 - **Porting to a new Minecraft version:** bump `gradle.properties` and
   `fabric.mod.json`, then run `./gradlew build`. A green build means the mod loads and
@@ -208,15 +212,24 @@ the recorded dog (recovery). His death also clears the record.
   `#c:hidden_from_recipe_viewers` so recipe viewers (JEI/REI/EMI) skip it.
 - **He is a vanilla `Wolf`**, marked by the `gremlins:scooter` data attachment
   (`ScooterState`: trick + start game time; persistent, synced to all clients). Every
-  behaviour checks the marker, so other wolves are untouched. Being a wolf keeps
-  resource packs that re-model wolves (Fresh Animations via EMF) working.
+  behaviour checks the marker, so other wolves are untouched. He has the **puppy
+  body**: `setBaby(true)` plus vanilla's age lock, which `AgeableMobMixin` makes
+  permanent for him (no dandelion toggle, no unlock, no `setAge` to adult). Fresh
+  Animations does not replace the baby wolf model, so he always renders with vanilla's
+  `BabyWolfModel`.
 - **One per world:** `ScooterRecord` (overworld saved data, `data/gremlins/scooter.dat`)
   holds his UUID once summoned; a second collar shows "Scooter is already here" on the
   action bar and is kept; give is refused.
 - **Look:** wolf variant `gremlins:scooter` with an empty `spawn_conditions` (never
-  spawns naturally), textures `textures/entity/wolf/scooter{,_tame,_angry}.png`
-  (64x32, vanilla layout, eyes also painted in the off-face spot Fresh Animations uses
-  for blinking), the `cute` sound set, red collar, `minecraft:scale` 0.6.
+  spawns naturally); he wears the baby textures
+  `textures/entity/wolf/scooter{,_tame,_angry}_baby.png` (32x32, `BabyWolfModel`
+  layout); the adult 64x32 ones are kept but unused. The `cute` sound set, red collar,
+  `minecraft:scale` 1.0 (`Scooter.SCALE`).
+- **Long hair** (client only): `ScooterFurLayer` draws `ScooterFurModel`, zero-thickness
+  planes on a copy of the baby wolf's part tree (so its own `setupAnim` poses them),
+  with `scooter_fur_baby.png` (64x64, partial alpha) in `entityTranslucent`. Scooter
+  only (`ScooterPose.IS_SCOOTER`), puppy body only, hidden while invisible. Plane
+  coordinates are hard-coded from the approved preview's `fur.json`.
 - **Invulnerable** (`setPermanentlyInvulnerable`; 26.3 has no `setInvulnerable`), and
   `EntityMixin` extends that to creative-mode players, so only `/kill` and the void
   (damage that bypasses invulnerability) can kill him. **Cannot breed** (`AnimalMixin`
