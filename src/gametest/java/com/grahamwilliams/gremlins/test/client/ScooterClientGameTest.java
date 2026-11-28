@@ -3,14 +3,24 @@ package com.grahamwilliams.gremlins.test.client;
 import com.grahamwilliams.gremlins.scooter.Scooter;
 import com.grahamwilliams.gremlins.scooter.ScooterState;
 import com.grahamwilliams.gremlins.scooter.ScooterState.Trick;
+import com.grahamwilliams.gremlins.client.ScooterFurLayer;
+import java.lang.reflect.Field;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestSingleplayerContext;
 import net.fabricmc.fabric.api.client.gametest.v1.screenshot.TestScreenshotOptions;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.entity.LivingEntityRenderer;
+import net.minecraft.client.renderer.entity.WolfRenderer;
+import net.minecraft.client.renderer.entity.state.WolfRenderState;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntitySpawnReason;
+import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.animal.wolf.Wolf;
 
@@ -35,14 +45,27 @@ public class ScooterClientGameTest implements FabricClientGameTest {
                 player.teleportTo(level, player.getX(), player.getY(), player.getZ(), Set.of(), 90.0F, 0.0F, true);
                 Wolf wolf = Scooter.spawn(player);
                 wolf.setNoAi(true);
-                // ...then the player steps 2.5 blocks north and looks south, down at him.
-                player.teleportTo(level, player.getX(), player.getY(), player.getZ() - 2.5, Set.of(), 0.0F, 25.0F, true);
+                // A plain puppy behind the camera, to check the hair stays off other wolves.
+                Wolf plain = EntityTypes.WOLF.create(level, EntitySpawnReason.MOB_SUMMONED);
+                plain.snapTo(player.getX(), player.getY(), player.getZ() - 4.0, 0.0F, 0.0F);
+                plain.setBaby(true);
+                plain.setNoAi(true);
+                level.addFreshEntity(plain);
+                PLAIN_ID = plain.getUUID();
+                // ...then the player steps 1.6 blocks north and looks south, down at him.
+                player.teleportTo(level, player.getX(), player.getY(), player.getZ() - 1.6, Set.of(), 0.0F, 35.0F, true);
                 return wolf.getUUID();
             });
             context.waitTicks(20);
             // Freeze ticking so each pose holds still: elapsed time is set by back-dating the start.
             world.getServer().runCommand("tick freeze");
             context.waitTicks(10);
+
+            try {
+                checkHairLayer(context, world, id);
+            } catch (ReflectiveOperationException e) {
+                throw new AssertionError("cannot read the wolf renderer's layers", e);
+            }
 
             pose(context, world, id, "1-sitting", Trick.NONE, 0, true);
             pose(context, world, id, "2-idle", Trick.NONE, 0, false);
@@ -65,6 +88,56 @@ public class ScooterClientGameTest implements FabricClientGameTest {
         });
         context.waitTicks(5);
         context.takeScreenshot(TestScreenshotOptions.of("scooter-" + name).disableCounterPrefix().withDestinationDir(outputDir()));
+    }
+
+    private static UUID PLAIN_ID;
+
+    /**
+     * The hair layer is registered on the wolf renderer and draws for Scooter's puppy
+     * body only: not for a plain puppy, and not while he is invisible.
+     */
+    private static void checkHairLayer(ClientGameTestContext context, TestSingleplayerContext world, UUID id)
+            throws ReflectiveOperationException {
+        context.runOnClient(minecraft -> {
+            Wolf scooter = clientWolf(minecraft, id);
+            Wolf plain = clientWolf(minecraft, PLAIN_ID);
+            var renderer = minecraft.getEntityRenderDispatcher().getRenderer(scooter);
+            check(renderer instanceof WolfRenderer, "Scooter is not drawn by the wolf renderer: " + renderer);
+            Field layersField = LivingEntityRenderer.class.getDeclaredField("layers");
+            layersField.setAccessible(true);
+            List<?> layers = (List<?>) layersField.get(renderer);
+            check(layers.stream().anyMatch(ScooterFurLayer.class::isInstance), "no hair layer on the wolf renderer: " + layers);
+            WolfRenderState scooterState = (WolfRenderState) minecraft.getEntityRenderDispatcher().extractEntity(scooter, 0.0F);
+            check(scooterState.isBaby, "Scooter is not drawn as a puppy");
+            check(ScooterFurLayer.shouldDraw(scooterState), "the hair layer skips Scooter");
+            WolfRenderState plainState = (WolfRenderState) minecraft.getEntityRenderDispatcher().extractEntity(plain, 0.0F);
+            check(plainState.isBaby, "control: the plain puppy is not a baby");
+            check(!ScooterFurLayer.shouldDraw(plainState), "the hair layer draws on a plain puppy");
+        });
+        world.getServer().runCommand("effect give @e[type=wolf,name=Scooter] invisibility 600 0 true");
+        context.waitTicks(5);
+        context.runOnClient(minecraft -> {
+            WolfRenderState state = (WolfRenderState) minecraft.getEntityRenderDispatcher().extractEntity(clientWolf(minecraft, id), 0.0F);
+            check(state.isInvisible, "control: the invisibility effect did not reach the client");
+            check(!ScooterFurLayer.shouldDraw(state), "the hair layer draws while Scooter is invisible");
+        });
+        world.getServer().runCommand("effect clear @e[type=wolf,name=Scooter]");
+        context.waitTicks(5);
+    }
+
+    private static Wolf clientWolf(Minecraft minecraft, UUID id) {
+        for (Entity entity : minecraft.level.entitiesForRendering()) {
+            if (entity.getUUID().equals(id)) {
+                return (Wolf) entity;
+            }
+        }
+        throw new AssertionError("wolf " + id + " is not in the client level");
+    }
+
+    private static void check(boolean condition, String message) {
+        if (!condition) {
+            throw new AssertionError(message);
+        }
     }
 
     private static Path outputDir() {

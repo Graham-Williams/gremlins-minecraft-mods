@@ -29,6 +29,7 @@ import net.minecraft.tags.TagKey;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.SpawnEggItem;
+import com.grahamwilliams.gremlins.mixin.AgeableMobAccessor;
 import com.grahamwilliams.gremlins.scooter.Scooter;
 import com.grahamwilliams.gremlins.scooter.ScooterChaseGoal;
 import com.grahamwilliams.gremlins.scooter.ScooterCommand;
@@ -275,6 +276,49 @@ public class ScooterGameTests {
         helper.succeed();
     }
 
+    /** Growth ticks, feeding-style age-ups and direct age changes all leave him a puppy. */
+    @GameTest(padding = PADDING, maxTicks = 60)
+    public void scooterStaysAPuppy(GameTestHelper helper) {
+        floor(helper);
+        ServerPlayer owner = (ServerPlayer) helper.makeMockServerPlayer(GameType.SURVIVAL);
+        Wolf scooter = makeScooter(helper, owner, new Vec3(2.5, 1.0, 2.5));
+        Wolf pup = helper.spawn(EntityTypes.WOLF, new Vec3(5.5, 1.0, 2.5));
+        pup.tame(owner);
+        // Both one second from growing up; only the control may.
+        pup.setAge(-10);
+        scooter.setAge(-10);
+        helper.runAfterDelay(25, () -> {
+            helper.assertFalse(pup.isBaby(), "control: an unlocked puppy did not grow up in 25 ticks");
+            helper.assertTrue(scooter.isBaby(), "Scooter grew up with ticks");
+            scooter.ageUp(24000 / 20 * 2, true); // well past vanilla's whole growth time
+            helper.assertTrue(scooter.isBaby(), "Scooter grew up when aged up");
+            scooter.setBaby(false);
+            helper.assertTrue(scooter.isBaby(), "setBaby(false) made Scooter an adult");
+            ((AgeableMobAccessor) scooter).gremlins$setAgeLocked(false);
+            helper.assertTrue(scooter.isAgeLocked(), "Scooter's age lock could be removed");
+            helper.succeed();
+        });
+    }
+
+    /** The golden dandelion toggles a puppy's age lock; on Scooter it does nothing. */
+    @GameTest(padding = PADDING)
+    public void goldenDandelionCannotUnlockHim(GameTestHelper helper) {
+        ServerPlayer owner = (ServerPlayer) helper.makeMockServerPlayer(GameType.SURVIVAL);
+        Wolf scooter = makeScooter(helper, owner, new Vec3(2.5, 1.0, 2.5));
+        Wolf pup = helper.spawn(EntityTypes.WOLF, new Vec3(5.5, 1.0, 2.5));
+        pup.tame(owner);
+        pup.setBaby(true);
+        owner.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.GOLDEN_DANDELION, 4));
+        pup.interact(owner, InteractionHand.MAIN_HAND, pup.position());
+        helper.assertTrue(pup.isAgeLocked(), "control: a golden dandelion did not lock a puppy");
+        int before = owner.getMainHandItem().getCount();
+        scooter.interact(owner, InteractionHand.MAIN_HAND, scooter.position());
+        helper.assertTrue(scooter.isAgeLocked(), "a golden dandelion unlocked Scooter");
+        helper.assertValueEqual(owner.getMainHandItem().getCount(), before, "dandelions after using one on Scooter");
+        helper.assertTrue(scooter.isBaby(), "a golden dandelion grew Scooter up");
+        helper.succeed();
+    }
+
     @GameTest(padding = PADDING)
     public void wolfSpawnEggOnScooterMakesNoPuppy(GameTestHelper helper) {
         ServerLevel level = helper.getLevel();
@@ -474,15 +518,15 @@ public class ScooterGameTests {
         assertNear(helper, ScooterPoseSpec.rollTheta(0.6F), 180.0F, "roll halfway");
         assertNear(helper, ScooterPoseSpec.rollTheta(1.2F), 360.0F, "roll at the end");
         assertNear(helper, ScooterPoseSpec.rollDy(0.0F), 0.0F, "drop upright");
-        assertNear(helper, ScooterPoseSpec.rollDy(45.0F), -3.5F, "drop at 45");
-        assertNear(helper, ScooterPoseSpec.rollDy(90.0F), -7.0F, "drop on his side");
-        assertNear(helper, ScooterPoseSpec.rollDy(180.0F), -7.0F, "drop on his back");
-        assertNear(helper, ScooterPoseSpec.rollDy(315.0F), -3.5F, "drop at 315");
+        assertNear(helper, ScooterPoseSpec.rollDy(45.0F), -1.5F, "drop at 45");
+        assertNear(helper, ScooterPoseSpec.rollDy(90.0F), -3.0F, "drop on his side");
+        assertNear(helper, ScooterPoseSpec.rollDy(180.0F), -3.0F, "drop on his back");
+        assertNear(helper, ScooterPoseSpec.rollDy(315.0F), -1.5F, "drop at 315");
         assertNear(helper, ScooterPoseSpec.rollDy(360.0F), 0.0F, "drop back upright");
-        assertNear(helper, ScooterPoseSpec.lieDy(0.2F), -5.25F, "lie halfway (ease-out)");
-        assertNear(helper, ScooterPoseSpec.lieDy(1.0F), -7.0F, "lying");
-        assertNear(helper, ScooterPoseSpec.riseDy(0.0F), -7.0F, "rise start");
-        assertNear(helper, ScooterPoseSpec.riseDy(0.15F), -5.25F, "rise halfway (ease-in)");
+        assertNear(helper, ScooterPoseSpec.lieDy(0.2F), -2.25F, "lie halfway (ease-out)");
+        assertNear(helper, ScooterPoseSpec.lieDy(1.0F), -3.0F, "lying");
+        assertNear(helper, ScooterPoseSpec.riseDy(0.0F), -3.0F, "rise start");
+        assertNear(helper, ScooterPoseSpec.riseDy(0.15F), -2.25F, "rise halfway (ease-in)");
         assertNear(helper, ScooterPoseSpec.riseDy(0.3F), 0.0F, "risen");
         helper.assertValueEqual(Trick.BANG_BANG.durationTicks, 72, "bang bang ticks");
         helper.assertValueEqual(Trick.ROLL_OVER.durationTicks, 24, "roll over ticks");
@@ -880,7 +924,9 @@ public class ScooterGameTests {
         helper.assertTrue(wolf.isOrderedToSit(), "not sitting");
         helper.assertValueEqual(wolf.getCustomName(), Component.literal(Scooter.NAME), "custom name");
         helper.assertTrue(wolf.isPermanentlyInvulnerable(), "not invulnerable");
-        helper.assertValueEqual(wolf.getAttribute(Attributes.SCALE).getBaseValue(), Scooter.SCALE, "scale");
+        helper.assertValueEqual(wolf.getAttribute(Attributes.SCALE).getBaseValue(), 1.0, "scale");
+        helper.assertTrue(wolf.isBaby(), "not a puppy");
+        helper.assertTrue(wolf.isAgeLocked(), "not age-locked");
         helper.assertValueEqual(wolf.get(DataComponents.WOLF_VARIANT).unwrapKey().orElseThrow(), Scooter.VARIANT,
                 "wolf variant");
         helper.assertValueEqual(wolf.get(DataComponents.WOLF_SOUND_VARIANT).unwrapKey().orElseThrow(),
