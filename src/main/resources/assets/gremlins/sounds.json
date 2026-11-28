@@ -1,0 +1,10 @@
+{
+  "entity.scooter.bark": {
+    "sounds": [
+      "minecraft:mob/wolf/cute/bark1",
+      "minecraft:mob/wolf/cute/bark2",
+      "minecraft:mob/wolf/cute/bark3"
+    ],
+    "subtitle": "subtitles.entity.wolf.bark"
+  }
+}

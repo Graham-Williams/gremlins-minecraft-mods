@@ -1,0 +1,16 @@
+{
+  "required": true,
+  "package": "com.grahamwilliams.gremlins.mixin",
+  "compatibilityLevel": "JAVA_25",
+  "mixins": [
+    "AnimalMixin",
+    "WolfMixin"
+  ],
+  "client": [
+    "client.LivingEntityRendererMixin",
+    "client.WolfRendererMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}
