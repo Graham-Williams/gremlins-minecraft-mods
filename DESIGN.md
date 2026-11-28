@@ -4,7 +4,9 @@
 
 A single Fabric mod (`gremlins`) that bundles several independent gameplay modules.
 Java/Fabric only — **no Bedrock**. Each module lives in its own sub-package under
-`com.grahamwilliams.gremlins` and is wired up from `Gremlins#onInitialize()`.
+`com.grahamwilliams.gremlins` and is wired up from `Gremlins#onInitialize()`. Client-only
+code (Scooter's pose rendering) lives in `client` and `mixin.client`, behind the
+`client` entry point `GremlinsClient`; common code never references it.
 
 ## Toolchain notes (Minecraft 26.1+)
 
@@ -249,6 +251,114 @@ the glider component / gliding state, not the elytra item).
 
 There is intentionally no recipe to split Wither Wings back into a chestplate + elytra.
 
+## Module: Scooter
+
+**Goal:** one unique, named companion dog: a gift item summons him, and he does tricks
+when players talk to him in chat. He is modelled on a real Cairn Terrier.
+
+### No in-game reveal
+
+The module must be invisible in game until the collar is handed over. So: it is not in
+the `/gremlins` module list (`gremlinsCommandReportsVersionWithoutPermissions` fails if
+the output contains "scooter"), `fabric.mod.json` `name`/`description` do not mention
+it, the collar is in no creative tab and has no recipe, there are no advancements,
+toasts or join messages, and nothing naming him is logged at INFO or above. Assets,
+lang and code are fine because they only show once he exists. Known leak: an op's
+tab completion lists `/gremlins scooter`, so hand the collar out from the console when
+that matters. Summoning him tames a wolf, which grants vanilla's "Best Friends
+Forever" advancement if the owner lacks it; that happens after the handover.
+
+### Scooter's Collar and the one-per-world rule
+
+`gremlins:scooters_collar` (stack size 1, rare) has no recipe; ops give it with
+`/gremlins scooter collar [player]` (permission level 2, on the `scooter` node so bare
+`/gremlins` stays open). Using it, in the air or on a block, spawns Scooter at the
+user's feet facing their way, tamed to them, sitting, named "Scooter", and consumes
+the collar.
+
+`ScooterRecord` is `SavedData` on the overworld (`data/gremlins/scooter.dat`, an
+optional UUID; data-fix type null, which Fabric API allows). Once he is summoned it
+holds his UUID: a further collar only shows "Scooter is already here" on the action
+bar and is not consumed, and the give command refuses. `/gremlins scooter reset`
+clears the record (recovery after a `/kill`); it does not remove any entity, so after
+a reset with the old dog still alive the next collar makes a second one.
+
+### What makes a wolf Scooter
+
+He is a vanilla `Wolf`, so resource packs that replace the wolf model (Fresh
+Animations through EMF) still animate him. The marker is the Fabric data attachment
+`gremlins:scooter` (`ScooterState`: current trick and its start game time), persistent
+and synced to every client. Every Scooter behaviour checks it; no other wolf changes.
+`Scooter.makeScooter` sets everything else:
+
+- **Look:** wolf variant `gremlins:scooter` (`data/gremlins/wolf_variant/scooter.json`)
+  with an empty `spawn_conditions`, so variant selection never picks it; baby assets
+  point at vanilla's baby wolf textures by resource location. The textures are
+  64x32 in the vanilla wolf layout and also have eyes in the off-face spot Fresh
+  Animations samples for its blinking eye boxes (pupils at (12,11) and (15,11), whites
+  below). Sound set: vanilla `cute`. Collar: red.
+- **Size:** `minecraft:scale` base **0.6** (terrier-sized). Attribute bases are saved
+  with the entity, so it persists.
+- **Invulnerable:** `setPermanentlyInvulnerable(true)` (26.3 renamed `setInvulnerable`).
+  `/kill` and the void still bypass it, as for any invulnerable entity.
+- **Never breeds:** `AnimalMixin` makes `canFallInLove` false and cancels `setInLove`;
+  `WolfMixin` makes `canMate` false when either wolf is Scooter. No puppy can inherit
+  the variant. Feeding still heals him.
+
+Otherwise vanilla tame behaviour: follows, teleports, sits on the owner's right-click.
+
+### Chat tricks
+
+`ServerMessageEvents.CHAT_MESSAGE` calls `ScooterTricks.onChat`. It is already on the
+server thread: vanilla hands the signed message to a `FutureChain` whose executor is
+the server. Any player in the same level within 16 blocks can command him. The message
+is lower-cased and matched anywhere, with word boundaries ("cup" is not "up"); the
+first phrase in this order that matches, and whose condition holds, wins:
+
+| Phrase | Effect |
+|---|---|
+| bang bang | needs the speaker looking at him (eye-line within 15 degrees of his centre, or hitting his box inflated by 0.3, with line of sight): flops onto his back, holds, rolls on round to his feet |
+| roll over | one full roll about his long axis |
+| lie down | lies flat; kept in place by the vanilla sit order but drawn standing-and-lowered, not sitting |
+| sit / stay | vanilla sit order |
+| up / come | stands, resumes following |
+| speak | barks once (`gremlins:entity.scooter.bark`, pointing at vanilla's cute-wolf barks for now) |
+
+Bang bang and roll over clear sitting and lying when they start; while one plays, only
+another bang bang or roll over gets through. Lying ends on up/come/sit, a flop or roll,
+or the owner's right-click (the tick sees the sit order gone), and he then gets up over
+0.3 s. Barking does not get him up. Tricks are server-authoritative; clients only draw
+the synced state. A `ScooterTrickGoal` at priority 0 takes the move/look/jump flags
+during a flop or roll so he holds still.
+
+**Drawing the poses.** `WolfRendererMixin` copies the trick and its elapsed ticks (plus
+the partial tick, so motion is smooth) into the render state through Fabric's
+`RenderStateDataKey`; `LivingEntityRendererMixin` applies `ScooterPose` at the end of
+`setupRotations`, after the body-yaw rotation and inside the entity-scale transform.
+Pose-stack transforms apply before the model, so they stack on top of an EMF model's
+own animation, as vanilla's death tip-over and upside-down flip do. Rolls turn about
+his long (Z) axis around a pivot 10 px up, dropping up to 7 px when on his side or
+back; lie down lowers him 7 px so the legs sink into the floor. Every number (pivot,
+drops, angles, timings, easing) is in `ScooterPoseSpec`, shared with the server for
+trick durations; `poseCurvesHitTheirKeyFrames` pins the key frames.
+
+### Chasing small animals
+
+`ScooterChaseGoal` (priority 5, just above follow-owner): when he is free (not
+sitting, lying or mid-trick) and his owner is within 20 blocks, he picks the nearest
+visible animal within 12 blocks tagged `#gremlins:scooter_chases` (rabbit, fox,
+chicken, ocelot, frog, armadillo, cat; tamed pets are skipped at runtime) and sprints
+after it at speed 1.5, barking now and then, for up to 8 s or until it is 20 blocks
+away, then trots back to his owner and waits 15 s before the next chase. The goal only
+moves him and never sets a target, so he never attacks.
+
+### Tests
+
+`ScooterGameTests` (server, in `./gradlew build`) and `ScooterClientGameTest` (client,
+`./gradlew runClientGameTest`, screenshots only). Server tests run in parallel in one
+world, so only one test touches the world record, and tests that make a Scooter use
+`padding = 10` to sit more than 16 blocks apart.
+
 ## Utility: the `/gremlins` command
 
 Not a gameplay module — a **tracer bullet**. `GremlinsCommand` registers `/gremlins` via
@@ -264,6 +374,7 @@ Design constraints, deliberate:
 - Non-player sources (the dedicated-server console) are handled; the command never
   assumes a player.
 - The module list is a single `List<String>` constant — a new module is one added line.
+  Scooter is deliberately left out (no in-game reveal).
 
 ## Planned future modules
 

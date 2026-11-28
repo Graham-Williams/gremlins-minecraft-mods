@@ -38,6 +38,27 @@ Gliding, firework boosting, and durability drain are all **native** vanilla beha
 of the `minecraft:glider` component — no custom logic. It is a one-way transform (no
 recipe splits it back apart).
 
+### Scooter (shipped)
+
+A one-of-a-kind companion dog: a small, scruffy wheaten terrier who is a vanilla wolf
+underneath, so wolf resource packs (Fresh Animations) still animate him.
+
+- **Scooter's Collar** summons him. It has no recipe: an operator gives it with
+  `/gremlins scooter collar [player]`. Use it and he appears at your feet, tamed to
+  you, sitting. There is only ever **one** Scooter per world: further collars just say
+  "Scooter is already here". `/gremlins scooter reset` (operators) forgets him, for
+  recovery if he was `/kill`ed.
+- He is terrier-sized, **invulnerable**, can't breed, wears a red collar, and otherwise
+  behaves like a tamed wolf (follows you, sits when you right-click him).
+- **Tricks:** any player within 16 blocks can say, anywhere in a chat message:
+  "bang bang" (while looking at him: he flops over belly-up, then rolls back up),
+  "roll over", "lie down", "sit"/"stay", "up"/"come", "speak" (he barks).
+- He **chases rabbits, chickens, foxes, frogs, ocelots, armadillos and stray cats** for
+  fun when you're nearby, barking, then trots back. He never hurts them.
+
+He is deliberately invisible in game until the collar is handed over: `/gremlins`
+doesn't list him and nothing mentions him at startup.
+
 See `DESIGN.md` for the full design and future modules (a Warden-gated safe-zone mod;
 a shared/team Ender Chest).
 
@@ -48,7 +69,7 @@ impact**. Run `/gremlins` and it replies (to you only) with the mod's name, its 
 and the loaded feature modules:
 
 ```
-Gremlins v0.4.0 — modules: Wither Wings
+Gremlins v0.5.0 — modules: Wither Wings
 ```
 
 Seeing that in chat proves three things at once: the jar is actually loaded **on the
@@ -62,7 +83,8 @@ messaging works. Notes:
 - Works from the **server console** too, not just from a player.
 
 Registered in `com.grahamwilliams.gremlins.command.GremlinsCommand`. When you add a new
-feature module, add its display name to the `MODULES` list there (a one-line change).
+feature module, add its display name to the `MODULES` list there (a one-line change),
+unless it must stay hidden in game, as Scooter does.
 
 ## Build
 
@@ -83,12 +105,18 @@ The mod jar is produced at `build/libs/gremlins-<version>.jar` (ignore the
 on the target Minecraft version and checks the items, both recipes, the Wither's Crown
 drop rules, the `/gremlins` command, that the winged icon's definition still matches
 vanilla's armour-trim materials, and that the worn model's equipment asset has the
-chestplate and wings layers with vanilla's netherite trim darkening. A failing test
+chestplate and wings layers with vanilla's netherite trim darkening. It also covers
+the Scooter module: the collar and its one-per-world rule, his look, size,
+invulnerability and no-breeding rule, every chat trick, and the chase. A failing test
 fails the build. To run only the tests:
 
 ```bash
 ./gradlew runGameTest
 ```
+
+To look at Scooter's trick poses, `./gradlew runClientGameTest` opens a game window,
+renders each pose and saves screenshots to `build/scooter-screenshots/` (not part of
+`./gradlew build`).
 
 The tests live in `src/gametest/` and are not included in the mod jar.
 

@@ -5,12 +5,15 @@ Guidance for Claude Code (and any agent) working in this repo.
 ## What this is
 
 `gremlins` — an umbrella **Fabric** mod bundling independent gameplay modules.
-**Java / Fabric only. There is NO Bedrock support** (do not claim any). First shipped
-module: **Wither Wings**.
+**Java / Fabric only. There is NO Bedrock support** (do not claim any). Modules:
+**Wither Wings** and **Scooter** (a one-of-a-kind companion dog).
 
 - **MC 26.3**, Fabric Loader 0.19.5, Fabric API 0.162.0+26.3, **Java 25**.
 - Base package `com.grahamwilliams.gremlins`; each feature is a sub-package wired up in
   `Gremlins#onInitialize()`.
+- Client entry point `client.GremlinsClient`; mixins in `gremlins.mixins.json`
+  (`mixin.*` common, `mixin.client.*` client-only). Common code never references the
+  `client` package, so the dedicated server never loads it.
 
 ## Toolchain — read before touching the build
 
@@ -38,6 +41,7 @@ MC 26.1+ is **unobfuscated**. This repo therefore:
 ```bash
 ./gradlew build       # -> build/libs/gremlins-<version>.jar (also runs the game tests)
 ./gradlew runGameTest # just the game tests: headless server, ~10 s, non-zero exit on failure
+./gradlew runClientGameTest # opens a game window; screenshots Scooter's poses (not in build)
 ./gradlew runClient   # dev client with the mod loaded
 ./gradlew runServer   # dev dedicated server (validates datapack recipe JSON at startup)
 ./gradlew genSources  # decompile MC for API inspection
@@ -70,7 +74,31 @@ test fails**. Per-test results land in `build/gametest/junit.xml`; the run direc
   wings trim texture exists for every loaded trim pattern
   (`wingsTrimTexturesCoverEveryVanillaTrimPattern`); a player-credited Wither kill drops
   exactly one crown and environmental or mob kills drop none; `/gremlins` runs for a
-  source with no permissions and prints the version from `mod_version`.
+  source with no permissions and prints the version from `mod_version`, and never
+  names the Scooter module. Scooter (`ScooterGameTests`): the collar summons a tamed,
+  sitting, named, invulnerable, 0.6-scale Scooter with the `gremlins:scooter` variant,
+  the cute sound set and a red collar, and is consumed; a second collar and the give
+  command are refused while he exists; reset is op-only and clears the record; the
+  variant has no spawn conditions; state, scale, variant and invulnerability survive a
+  save/load; he cannot fall in love or mate; player, lava and fall damage do nothing;
+  every chat phrase, its priority, the mid-trick block, the look cone and the 16-block
+  range; lying down ends by getting up; the pose curves hit their key frames; plain
+  wolves ignore chat; the chase goal only starts for untamed quarry near a free Scooter
+  with his owner close, and he catches a rabbit without hurting it.
+- **Scooter tests run in parallel in one world.** Only
+  `collarSummonsOnceAndCommandsRespectTheRecord` may touch the world-level
+  `ScooterRecord`; every other test builds its dog with `Scooter.makeScooter`. Every
+  test that makes a Scooter uses `padding = 10` so test areas sit more than 16 blocks
+  apart (chat range). In-level mock players are all named `test-mock-player`, so never
+  target one by name in a command; run the command as that player instead.
+  `ServerPlayer.lookAt` and action-bar messages send packets, which NPE on a
+  `makeMockServerPlayer` (no connection); aim by setting rotations, and use
+  `makeMockServerPlayerInLevel` when a packet is unavoidable (remove it after).
+- **Client game test** (`test/client/ScooterClientGameTest`, `fabric-client-gametest`
+  entrypoint): `./gradlew runClientGameTest` opens a real client, spawns Scooter,
+  freezes ticking and saves one screenshot per pose to `build/scooter-screenshots/`.
+  It asserts nothing about pixels; it exists so a person can look. Loom does not hook
+  it into `check`, so `./gradlew build` stays headless.
 - **Porting to a new Minecraft version:** bump `gradle.properties` and
   `fabric.mod.json`, then run `./gradlew build`. A green build means the mod loads and
   behaves on that version; it does not cover the client (icons, tooltip rendering,
@@ -146,6 +174,45 @@ vanilla `minecraft:glider` component.
 
 Full detail in `DESIGN.md`.
 
+## Scooter design (summary)
+
+One unique companion dog, summoned by **Scooter's Collar** (`gremlins:scooters_collar`),
+which only ops can hand out: `/gremlins scooter collar [player]`;
+`/gremlins scooter reset` forgets the recorded dog (recovery after a `/kill`).
+
+- **No in-game reveal (hard constraint).** Nothing a player can see before the collar
+  is handed over may mention him: he is **not** in the
+  `/gremlins` module list (a test enforces it), `fabric.mod.json` `name` and
+  `description` do not mention him (the launcher shows them), the collar is in no
+  creative tab, and there are no recipes, advancements, toasts or join messages for
+  him. Nothing naming him is logged at INFO or above (debug only). Textures, lang,
+  sounds and code are fine. The op-only `scooter` subcommand does show in an op's tab
+  completion, so give the collar from the server console when that matters.
+- **He is a vanilla `Wolf`**, marked by the `gremlins:scooter` data attachment
+  (`ScooterState`: trick + start game time; persistent, synced to all clients). Every
+  behaviour checks the marker, so other wolves are untouched. Being a wolf keeps
+  resource packs that re-model wolves (Fresh Animations via EMF) working.
+- **One per world:** `ScooterRecord` (overworld saved data, `data/gremlins/scooter.dat`)
+  holds his UUID once summoned; a second collar shows "Scooter is already here" on the
+  action bar and is kept; give is refused.
+- **Look:** wolf variant `gremlins:scooter` with an empty `spawn_conditions` (never
+  spawns naturally), textures `textures/entity/wolf/scooter{,_tame,_angry}.png`
+  (64x32, vanilla layout, eyes also painted in the off-face spot Fresh Animations uses
+  for blinking), the `cute` sound set, red collar, `minecraft:scale` 0.6.
+- **Invulnerable** (`setPermanentlyInvulnerable`; 26.3 has no `setInvulnerable`) and
+  **cannot breed** (`AnimalMixin` blocks love mode, `WolfMixin` blocks `canMate` both
+  ways).
+- **Chat tricks** (`ScooterTricks`, `ServerMessageEvents.CHAT_MESSAGE`, which already
+  runs on the server thread): any player within 16 blocks; first matching phrase wins:
+  bang bang (speaker must look at him), roll over, lie down, sit/stay, up/come, speak.
+  Matching uses word boundaries. Mid flop or roll only another flop or roll gets
+  through. Poses are drawn client-side by pose-stack transforms (`ScooterPose`, via
+  mixins on `WolfRenderer#extractRenderState` and `LivingEntityRenderer#setupRotations`)
+  so they stack on top of EMF animations. **All pose numbers live in
+  `ScooterPoseSpec`**; change them there.
+- **Chases small animals** (`ScooterChaseGoal`, tag `#gremlins:scooter_chases`, tamed
+  pets excluded at runtime) without ever attacking.
+
 ## `/gremlins` command (smoke test)
 
 `com.grahamwilliams.gremlins.command.GremlinsCommand` — a **tracer bullet** registered via
@@ -160,7 +227,8 @@ Fabric's `CommandRegistrationCallback` (`fabric-command-api-v2`), wired up from
   that it can't lie about what's actually running.
 - Uses `source.sendSuccess(() -> msg, false)` and never touches `getPlayerOrException()`,
   so the **server console** can run it too.
-- **Adding a module:** append its display name to the `MODULES` list in that class.
+- **Adding a module:** append its display name to the `MODULES` list in that class
+  (except Scooter, which must stay hidden; see above).
 - Use it to verify a deploy: if `/gremlins` prints the expected version, the jar is loaded
   server-side and server→client messaging works.
 - Source files are kept **pure ASCII** (the em dash is written as the escape `\u2014`) since javac's
