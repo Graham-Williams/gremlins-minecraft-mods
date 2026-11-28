@@ -44,17 +44,18 @@ A one-of-a-kind companion dog: a small, scruffy wheaten terrier who is a vanilla
 underneath, so wolf resource packs (Fresh Animations) still animate him.
 
 - **Scooter's Collar** summons him. It has no recipe: an operator gives it with
-  `/gremlins scooter collar [player]`. Use it and he appears at your feet, tamed to
+  `/gremlins gift [player]`. Use it and he appears at your feet, tamed to
   you, sitting. There is only ever **one** Scooter per world: further collars just say
-  "Scooter is already here". `/gremlins scooter reset` (operators) forgets him, for
-  recovery if he was `/kill`ed.
-- He is terrier-sized, **invulnerable**, can't breed, wears a red collar, and otherwise
+  "Scooter is already here". If he dies (`/kill`, the void) a new collar works again;
+  `/gremlins gift reset` (operators) forgets him by hand.
+- He is terrier-sized, **invulnerable** (even to creative players), can't breed, wears a red collar, and otherwise
   behaves like a tamed wolf (follows you, sits when you right-click him).
-- **Tricks:** any player within 16 blocks can say, anywhere in a chat message:
+- **Tricks:** any player (not spectators) within 16 blocks can say, anywhere in a chat
+  message, at most once every 2 seconds:
   "bang bang" (while looking at him: he flops over belly-up, then rolls back up),
   "roll over", "lie down", "sit"/"stay", "up"/"come", "speak" (he barks).
 - He **chases rabbits, chickens, foxes, frogs, ocelots, armadillos and stray cats** for
-  fun when you're nearby, barking, then trots back. He never hurts them.
+  fun when you're nearby, growling and barking, then trots back. He never hurts them.
 
 He is deliberately invisible in game until the collar is handed over: `/gremlins`
 doesn't list him and nothing mentions him at startup.
@@ -142,3 +143,9 @@ the profile from the Modrinth app.
 ## License
 
 MIT — see `LICENSE`.
+
+### Sound credits
+
+- Scooter's growl (`assets/gremlins/sounds/entity/scooter/growl.ogg`) is cut from
+  "Small dog barking and growling" by michorvath, https://freesound.org/s/388245/,
+  released under CC0.

@@ -83,8 +83,16 @@ test fails**. Per-test results land in `build/gametest/junit.xml`; the run direc
   save/load; he cannot fall in love or mate; player, lava and fall damage do nothing;
   every chat phrase, its priority, the mid-trick block, the look cone and the 16-block
   range; lying down ends by getting up; the pose curves hit their key frames; plain
-  wolves ignore chat; the chase goal only starts for untamed quarry near a free Scooter
-  with his owner close, and he catches a rabbit without hurting it.
+  wolves ignore chat; spectators are ignored and each speaker has a 2 s cooldown; the
+  chase goal only starts for visible, untamed quarry near a free (unleashed,
+  untargeting) Scooter with his owner close, growls once, stops when he is told to
+  sit, and he catches a rabbit without hurting it; speak sends his bark; sounds.json
+  lists his OGGs under vanilla subtitles; a wolf spawn egg on him makes no puppy;
+  creative players cannot hurt him; his death clears the record; a refused spawn
+  neither records him nor uses the collar; give/reset never broadcast to other ops;
+  the record codec round-trips and marks itself dirty; the state codecs tolerate bad
+  data; the collar is in `#c:hidden_from_recipe_viewers` and no `/gremlins`
+  subcommand names him.
 - **Scooter tests run in parallel in one world.** Only
   `collarSummonsOnceAndCommandsRespectTheRecord` may touch the world-level
   `ScooterRecord`; every other test builds its dog with `Scooter.makeScooter`. Every
@@ -93,7 +101,12 @@ test fails**. Per-test results land in `build/gametest/junit.xml`; the run direc
   target one by name in a command; run the command as that player instead.
   `ServerPlayer.lookAt` and action-bar messages send packets, which NPE on a
   `makeMockServerPlayer` (no connection); aim by setting rotations, and use
-  `makeMockServerPlayerInLevel` when a packet is unavoidable (remove it after).
+  `makeMockServerPlayerInLevel` when a packet is unavoidable (remove it after). That
+  player's connection sits on an `EmbeddedChannel` with no encoder, so the tests read
+  what it was sent (sounds, chat) by draining the channel's outbound queue
+  (`drainPackets`, via reflection on the `connection` and `channel` fields). A
+  capturing `CommandSource` must return `shouldInformAdmins() == true` for a
+  broadcast-to-ops check to mean anything.
 - **Client game test** (`test/client/ScooterClientGameTest`, `fabric-client-gametest`
   entrypoint): `./gradlew runClientGameTest` opens a real client, spawns Scooter,
   freezes ticking and saves one screenshot per pose to `build/scooter-screenshots/`.
@@ -177,8 +190,8 @@ Full detail in `DESIGN.md`.
 ## Scooter design (summary)
 
 One unique companion dog, summoned by **Scooter's Collar** (`gremlins:scooters_collar`),
-which only ops can hand out: `/gremlins scooter collar [player]`;
-`/gremlins scooter reset` forgets the recorded dog (recovery after a `/kill`).
+which only ops can hand out: `/gremlins gift [player]`; `/gremlins gift reset` forgets
+the recorded dog (recovery). His death also clears the record.
 
 - **No in-game reveal (hard constraint).** Nothing a player can see before the collar
   is handed over may mention him: he is **not** in the
@@ -186,8 +199,13 @@ which only ops can hand out: `/gremlins scooter collar [player]`;
   `description` do not mention him (the launcher shows them), the collar is in no
   creative tab, and there are no recipes, advancements, toasts or join messages for
   him. Nothing naming him is logged at INFO or above (debug only). Textures, lang,
-  sounds and code are fine. The op-only `scooter` subcommand does show in an op's tab
-  completion, so give the collar from the server console when that matters.
+  sounds and code are fine. Known op-only leaks, accepted: an operator's tab
+  completion lists the item `gremlins:scooters_collar` under `/give`, `/clear` and `/item`, and the sound events
+  `gremlins:entity.scooter.bark`/`.growl` under `/playsound`; and giving the collar
+  from the server console prints the INFO feedback line "Gave Scooter's Collar to
+  <player>" to the console. The give subcommand itself is named neutrally
+  (`/gremlins gift`), its feedback never broadcasts to other ops, and the collar is in
+  `#c:hidden_from_recipe_viewers` so recipe viewers (JEI/REI/EMI) skip it.
 - **He is a vanilla `Wolf`**, marked by the `gremlins:scooter` data attachment
   (`ScooterState`: trick + start game time; persistent, synced to all clients). Every
   behaviour checks the marker, so other wolves are untouched. Being a wolf keeps
@@ -199,11 +217,21 @@ which only ops can hand out: `/gremlins scooter collar [player]`;
   spawns naturally), textures `textures/entity/wolf/scooter{,_tame,_angry}.png`
   (64x32, vanilla layout, eyes also painted in the off-face spot Fresh Animations uses
   for blinking), the `cute` sound set, red collar, `minecraft:scale` 0.6.
-- **Invulnerable** (`setPermanentlyInvulnerable`; 26.3 has no `setInvulnerable`) and
-  **cannot breed** (`AnimalMixin` blocks love mode, `WolfMixin` blocks `canMate` both
-  ways).
+- **Invulnerable** (`setPermanentlyInvulnerable`; 26.3 has no `setInvulnerable`), and
+  `EntityMixin` extends that to creative-mode players, so only `/kill` and the void
+  (damage that bypasses invulnerability) can kill him. **Cannot breed** (`AnimalMixin`
+  blocks love mode, `WolfMixin` blocks `canMate` both ways and returns no offspring
+  from `getBreedOffspring`, which also covers a wolf spawn egg used on him).
+- **Creative players are trusted.** A creative player could craft a spawn egg whose
+  entity data carries the `gremlins:scooter` attachment and clone him; nothing stops
+  that, by design.
+- **Sounds:** `gremlins:entity.scooter.bark` (his own recordings,
+  `sounds/entity/scooter/bark1-3.ogg`) and `gremlins:entity.scooter.growl` (played
+  once when a chase starts; a CC0 recording credited in README). Subtitles reuse
+  vanilla's wolf keys, so no subtitle names him.
 - **Chat tricks** (`ScooterTricks`, `ServerMessageEvents.CHAT_MESSAGE`, which already
-  runs on the server thread): any player within 16 blocks; first matching phrase wins:
+  runs on the server thread): any non-spectator player within 16 blocks, at most one
+  obeyed command per speaker per 2 s; first matching phrase wins:
   bang bang (speaker must look at him), roll over, lie down, sit/stay, up/come, speak.
   Matching uses word boundaries. Mid flop or roll only another flop or roll gets
   through. Poses are drawn client-side by pose-stack transforms (`ScooterPose`, via
@@ -211,7 +239,11 @@ which only ops can hand out: `/gremlins scooter collar [player]`;
   so they stack on top of EMF animations. **All pose numbers live in
   `ScooterPoseSpec`**; change them there.
 - **Chases small animals** (`ScooterChaseGoal`, tag `#gremlins:scooter_chases`, tamed
-  pets excluded at runtime) without ever attacking.
+  pets excluded at runtime) without ever attacking. `canUse` is throttled like vanilla
+  target goals; tests call the unthrottled `canStart`.
+- **Lenient codecs:** an unknown trick or missing start tick in a save reads as idle,
+  and an out-of-range trick id from the network reads as NONE, so bad data never drops
+  the marker.
 
 ## `/gremlins` command (smoke test)
 

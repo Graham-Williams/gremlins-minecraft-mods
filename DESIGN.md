@@ -253,8 +253,8 @@ There is intentionally no recipe to split Wither Wings back into a chestplate + 
 
 ## Module: Scooter
 
-**Goal:** one unique, named companion dog: a gift item summons him, and he does tricks
-when players talk to him in chat. He is modelled on a real Cairn Terrier.
+**Goal:** one unique, named companion dog: a collar item summons him, and he does
+tricks when players talk to him in chat.
 
 ### No in-game reveal
 
@@ -263,15 +263,22 @@ the `/gremlins` module list (`gremlinsCommandReportsVersionWithoutPermissions` f
 the output contains "scooter"), `fabric.mod.json` `name`/`description` do not mention
 it, the collar is in no creative tab and has no recipe, there are no advancements,
 toasts or join messages, and nothing naming him is logged at INFO or above. Assets,
-lang and code are fine because they only show once he exists. Known leak: an op's
-tab completion lists `/gremlins scooter`, so hand the collar out from the console when
-that matters. Summoning him tames a wolf, which grants vanilla's "Best Friends
+lang and code are fine because they only show once he exists.
+
+Known op-only leaks, accepted: an operator's tab completion lists the item
+`gremlins:scooters_collar` under `/give`, `/clear` and `/item`, and the sound events
+`gremlins:entity.scooter.bark` and `.growl` under `/playsound`; and giving the collar
+from the server console prints the INFO feedback line "Gave Scooter's Collar to
+<player>" to the console. To keep the rest quiet, the op subcommand is named
+`/gremlins gift`, its feedback (give and reset) is never broadcast to other operators,
+and the collar is in `#c:hidden_from_recipe_viewers`, so recipe viewers (JEI, REI,
+EMI) skip it. Summoning him tames a wolf, which grants vanilla's "Best Friends
 Forever" advancement if the owner lacks it; that happens after the handover.
 
 ### Scooter's Collar and the one-per-world rule
 
 `gremlins:scooters_collar` (stack size 1, rare) has no recipe; ops give it with
-`/gremlins scooter collar [player]` (permission level 2, on the `scooter` node so bare
+`/gremlins gift [player]` (permission level 2, on the `gift` node so bare
 `/gremlins` stays open). Using it, in the air or on a block, spawns Scooter at the
 user's feet facing their way, tamed to them, sitting, named "Scooter", and consumes
 the collar.
@@ -279,9 +286,16 @@ the collar.
 `ScooterRecord` is `SavedData` on the overworld (`data/gremlins/scooter.dat`, an
 optional UUID; data-fix type null, which Fabric API allows). Once he is summoned it
 holds his UUID: a further collar only shows "Scooter is already here" on the action
-bar and is not consumed, and the give command refuses. `/gremlins scooter reset`
-clears the record (recovery after a `/kill`); it does not remove any entity, so after
-a reset with the old dog still alive the next collar makes a second one.
+bar and is not consumed, and the give command refuses. The record is set, and the
+collar consumed, only once the level has accepted the new wolf (`addFreshEntity`
+returned true). When he dies (`/kill`, the void) an `AFTER_DEATH` listener clears the
+record if the UUID matches, so a new collar works. `/gremlins gift reset` clears it by
+hand; it does not remove any entity, so after a reset with the old dog still alive the
+next collar makes a second one.
+
+The `gremlins:scooter` attachment codec is lenient: an unknown trick or a missing
+start tick reads as idle, and the network codec maps an out-of-range trick id to NONE,
+so a bad save or packet can never drop the marker.
 
 ### What makes a wolf Scooter
 
@@ -296,14 +310,20 @@ and synced to every client. Every Scooter behaviour checks it; no other wolf cha
   point at vanilla's baby wolf textures by resource location. The textures are
   64x32 in the vanilla wolf layout and also have eyes in the off-face spot Fresh
   Animations samples for its blinking eye boxes (pupils at (12,11) and (15,11), whites
-  below). Sound set: vanilla `cute`. Collar: red.
+  below). Sound set: vanilla `cute` (ambient, hurt and so on); his own bark and growl
+  are separate events, below. Collar: red.
 - **Size:** `minecraft:scale` base **0.6** (terrier-sized). Attribute bases are saved
   with the entity, so it persists.
 - **Invulnerable:** `setPermanentlyInvulnerable(true)` (26.3 renamed `setInvulnerable`).
-  `/kill` and the void still bypass it, as for any invulnerable entity.
+  Vanilla still lets creative-mode players hurt invulnerable entities, so
+  `EntityMixin` makes `isInvulnerableToBase` true for Scooter against anything that
+  does not bypass invulnerability: `/kill` and the void are the only ways he dies.
+  Creative players are otherwise trusted: one could craft a spawn egg whose entity
+  data carries the attachment and so clone him.
 - **Never breeds:** `AnimalMixin` makes `canFallInLove` false and cancels `setInLove`;
-  `WolfMixin` makes `canMate` false when either wolf is Scooter. No puppy can inherit
-  the variant. Feeding still heals him.
+  `WolfMixin` makes `canMate` false when either wolf is Scooter, and makes
+  `getBreedOffspring` return null when either parent is him (a wolf spawn egg used on
+  him calls it directly). No puppy can inherit the variant. Feeding still heals him.
 
 Otherwise vanilla tame behaviour: follows, teleports, sits on the owner's right-click.
 
@@ -311,7 +331,8 @@ Otherwise vanilla tame behaviour: follows, teleports, sits on the owner's right-
 
 `ServerMessageEvents.CHAT_MESSAGE` calls `ScooterTricks.onChat`. It is already on the
 server thread: vanilla hands the signed message to a `FutureChain` whose executor is
-the server. Any player in the same level within 16 blocks can command him. The message
+the server. Any player in the same level within 16 blocks can command him, except
+spectators; each speaker gets at most one obeyed command per 2 s. The message
 is lower-cased and matched anywhere, with word boundaries ("cup" is not "up"); the
 first phrase in this order that matches, and whose condition holds, wins:
 
@@ -322,7 +343,7 @@ first phrase in this order that matches, and whose condition holds, wins:
 | lie down | lies flat; kept in place by the vanilla sit order but drawn standing-and-lowered, not sitting |
 | sit / stay | vanilla sit order |
 | up / come | stands, resumes following |
-| speak | barks once (`gremlins:entity.scooter.bark`, pointing at vanilla's cute-wolf barks for now) |
+| speak | barks once (`gremlins:entity.scooter.bark`: three recordings of his own bark) |
 
 Bang bang and roll over clear sitting and lying when they start; while one plays, only
 another bang bang or roll over gets through. Lying ends on up/come/sit, a flop or roll,
@@ -347,10 +368,23 @@ trick durations; `poseCurvesHitTheirKeyFrames` pins the key frames.
 `ScooterChaseGoal` (priority 5, just above follow-owner): when he is free (not
 sitting, lying or mid-trick) and his owner is within 20 blocks, he picks the nearest
 visible animal within 12 blocks tagged `#gremlins:scooter_chases` (rabbit, fox,
-chicken, ocelot, frog, armadillo, cat; tamed pets are skipped at runtime) and sprints
-after it at speed 1.5, barking now and then, for up to 8 s or until it is 20 blocks
+chicken, ocelot, frog, armadillo, cat; tamed pets are skipped at runtime), growls once
+(`gremlins:entity.scooter.growl`) and sprints after it at speed 1.5, barking now and
+then, for up to 8 s or until it is 20 blocks
 away, then trots back to his owner and waits 15 s before the next chase. The goal only
-moves him and never sets a target, so he never attacks.
+moves him and never sets a target, so he never attacks. It will not start while he is
+leashed or has a target, and stops as soon as he is told to sit or lie down. `canUse`
+is throttled like vanilla's target goals (a 1-in-5 roll per tick), and only the
+nearest three candidates are ray-cast for line of sight. Tests call the unthrottled
+`canStart`.
+
+### Sounds
+
+`assets/gremlins/sounds.json` defines `gremlins:entity.scooter.bark` (three recordings
+of his bark, `sounds/entity/scooter/bark1-3.ogg`) and `gremlins:entity.scooter.growl`
+(`sounds/entity/scooter/growl.ogg`, cut from a CC0 recording credited in README).
+Their subtitles reuse vanilla's `subtitles.entity.wolf.bark` and `.growl`, so no
+subtitle names him. Bark pitch 0.9-1.1, growl 0.95-1.05 (`ScooterPoseSpec`).
 
 ### Tests
 
