@@ -318,10 +318,12 @@ and synced to every client. Every Scooter behaviour checks it; no other wolf cha
   `BabyWolfModel` layout) are what he wears. The adult assets
   `scooter{,_tame,_angry}.png` (64x32, vanilla wolf layout, with eyes also in the
   off-face spot Fresh Animations uses for blinking) stay for completeness; he never
-  uses them while he is age-locked. Sound set: vanilla `cute` (ambient, hurt and so on); his own bark and growl
-  are separate events, below. Collar: red.
-- **Size:** `minecraft:scale` base **1.0** (`Scooter.SCALE`, the one place to tune
-  it); the puppy body is already small. Attribute bases are saved with the entity.
+  uses them while he is age-locked. Sound set: vanilla `cute` (ambient, hurt and so
+  on); his own bark and growl are separate events, below. Collar: red.
+- **Size:** `minecraft:scale` base **0.6** on the puppy body (`Scooter.SCALE`, the one
+  place to tune it). Attribute bases are saved with the entity. The trick pose numbers
+  are in model pixels inside the entity-scale transform, so they scale with him and
+  need no change when the scale does.
 - **Long hair (client only):** `ScooterFurLayer`, a render layer on the wolf renderer
   registered through Fabric's `LivingEntityRenderLayerRegistrationCallback`, draws
   `ScooterFurModel`: 15 zero-thickness cuboids hung off the baby wolf's head, body,
@@ -384,26 +386,45 @@ body). Every number (pivot,
 drops, angles, timings, easing) is in `ScooterPoseSpec`, shared with the server for
 trick durations; `poseCurvesHitTheirKeyFrames` pins the key frames.
 
-### Chasing small animals
+### Chasing rabbits
 
-`ScooterChaseGoal` (priority 5, just above follow-owner): when he is free (not
-sitting, lying or mid-trick) and his owner is within 20 blocks, he picks the nearest
-visible animal within 12 blocks tagged `#gremlins:scooter_chases` (rabbit, fox,
-chicken, ocelot, frog, armadillo, cat; tamed pets are skipped at runtime), growls once
-(`gremlins:entity.scooter.growl`) and sprints after it at speed 1.5, barking now and
-then, for up to 8 s or until it is 20 blocks
-away, then trots back to his owner and waits 15 s before the next chase. The goal only
-moves him and never sets a target, so he never attacks. It will not start while he is
-leashed or has a target, and stops as soon as he is told to sit or lie down. `canUse`
-is throttled like vanilla's target goals (a 1-in-5 roll per tick), and only the
-nearest three candidates are ray-cast for line of sight. Tests call the unthrottled
-`canStart`.
+`ScooterChaseGoal` (priority 5, just above follow-owner). Only rabbits are tagged
+`#gremlins:scooter_chases`; 26.3 has no squirrel. Tamed pets would be skipped at
+runtime if the tag ever grows.
+
+He chases as if he can't stop. Whenever he is free (not sitting, lying or mid-trick,
+not leashed) with his owner within 24 blocks and sees a rabbit within 12 blocks, he
+growls (`gremlins:entity.scooter.growl`) and sprints after it at speed 1.7. Once within
+2 blocks he does not stop: every few ticks he darts to a new point on a 1.8-block
+circle round it, with excited hops. All the while he barks every 0.5-1.2 s, with a
+growl instead of a bark every 3-5 s; the sounds are played on the server, so everyone
+nearby hears them. There is no time limit: he keeps on while the rabbit stays within
+16 blocks and his owner within 24. When he loses it (or is told to sit, lie down or do
+a trick) he rests 3 s and will go again. Past 24 blocks from his owner he lets go, and
+vanilla follow and teleport bring him back.
+
+`canUse` is throttled like vanilla's target goals (a 1-in-5 roll per tick), and only
+the nearest three candidates are ray-cast for line of sight. Tests call the
+unthrottled `canStart`. The goal only moves him and makes noise.
+
+### He never harms anything
+
+Scooter attacks nothing, ever. Every vanilla wolf target goal (owner hurt by, owner
+hurt, hurt by, the untamed random target, skeletons, angry-at-player) works by calling
+`Mob.setTarget`, and the melee and leap goals need a target, so `MobMixin` refuses him
+any non-null target, which neutralises them all without touching other wolves' goals.
+`WolfMixin` refuses him an anger timer or anger target, so he is never angry, and as a
+backstop `MobMixin` makes his `doHurtTarget` return false without dealing damage.
+Tests check, each against a plain-wolf control, that he does not go for a mob that hurts
+his owner, does not join his owner's fight, does not retaliate when hit, and cannot be
+made to target, anger or bite, and that a rabbit chased for 11 s is unhurt.
 
 ### Sounds
 
 `assets/gremlins/sounds.json` defines `gremlins:entity.scooter.bark` (three recordings
 of his bark, `sounds/entity/scooter/bark1-3.ogg`) and `gremlins:entity.scooter.growl`
-(`sounds/entity/scooter/growl.ogg`, cut from a CC0 recording credited in README).
+(`sounds/entity/scooter/growl.ogg`, cut from a CC0 recording credited in README; one
+file, so swapping the cut is a copy). Both are used heavily while he chases.
 Their subtitles reuse vanilla's `subtitles.entity.wolf.bark` and `.growl`, so no
 subtitle names him. Bark pitch 0.9-1.1, growl 0.95-1.05 (`ScooterPoseSpec`).
 

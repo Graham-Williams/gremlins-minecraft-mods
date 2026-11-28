@@ -76,7 +76,7 @@ test fails**. Per-test results land in `build/gametest/junit.xml`; the run direc
   exactly one crown and environmental or mob kills drop none; `/gremlins` runs for a
   source with no permissions and prints the version from `mod_version`, and never
   names the Scooter module. Scooter (`ScooterGameTests`): the collar summons a tamed,
-  sitting, named, invulnerable, scale-1.0, age-locked puppy with the `gremlins:scooter` variant,
+  sitting, named, invulnerable, scale-0.6, age-locked puppy with the `gremlins:scooter` variant,
   the cute sound set and a red collar, and is consumed; a second collar and the give
   command are refused while he exists; reset is op-only and clears the record; the
   variant has no spawn conditions; state, scale, variant and invulnerability survive a
@@ -84,9 +84,12 @@ test fails**. Per-test results land in `build/gametest/junit.xml`; the run direc
   every chat phrase, its priority, the mid-trick block, the look cone and the 16-block
   range; lying down ends by getting up; the pose curves hit their key frames; plain
   wolves ignore chat; spectators are ignored and each speaker has a 2 s cooldown; the
-  chase goal only starts for visible, untamed quarry near a free (unleashed,
-  untargeting) Scooter with his owner close, growls once, stops when he is told to
-  sit, and he catches a rabbit without hurting it; speak sends his bark; sounds.json
+  chase goal only starts for a visible rabbit (nothing else) near a free, unleashed
+  Scooter with his owner close, growls on lock-on, stops when he is told to sit, lets
+  go when his owner is far and rests 3 s; he chases a rabbit for 11 s, still moving and
+  still barking and growling after 8.5 s, without hurting it; he never targets, gets
+  angry or bites, whether his owner is hurt, his owner hits something, he is hit, or
+  he is asked directly (each against a plain-wolf control); speak sends his bark; sounds.json
   lists his OGGs under vanilla subtitles; a wolf spawn egg on him makes no puppy; he
   stays a puppy through growth ticks, `ageUp`, `setBaby(false)` and an attempted
   unlock, and a golden dandelion neither unlocks him nor gets used up;
@@ -224,7 +227,7 @@ the recorded dog (recovery). His death also clears the record.
   spawns naturally); he wears the baby textures
   `textures/entity/wolf/scooter{,_tame,_angry}_baby.png` (32x32, `BabyWolfModel`
   layout); the adult 64x32 ones are kept but unused. The `cute` sound set, red collar,
-  `minecraft:scale` 1.0 (`Scooter.SCALE`).
+  `minecraft:scale` 0.6 on the puppy body (`Scooter.SCALE`).
 - **Long hair** (client only): `ScooterFurLayer` draws `ScooterFurModel`, zero-thickness
   planes on a copy of the baby wolf's part tree (so its own `setupAnim` poses them),
   with `scooter_fur_baby.png` (64x64, partial alpha) in `entityTranslucent`. Scooter
@@ -239,8 +242,8 @@ the recorded dog (recovery). His death also clears the record.
   entity data carries the `gremlins:scooter` attachment and clone him; nothing stops
   that, by design.
 - **Sounds:** `gremlins:entity.scooter.bark` (his own recordings,
-  `sounds/entity/scooter/bark1-3.ogg`) and `gremlins:entity.scooter.growl` (played
-  once when a chase starts; a CC0 recording credited in README). Subtitles reuse
+  `sounds/entity/scooter/bark1-3.ogg`) and `gremlins:entity.scooter.growl` (a CC0
+  recording credited in README); both play throughout a chase. Subtitles reuse
   vanilla's wolf keys, so no subtitle names him.
 - **Chat tricks** (`ScooterTricks`, `ServerMessageEvents.CHAT_MESSAGE`, which already
   runs on the server thread): any non-spectator player within 16 blocks, at most one
@@ -251,9 +254,14 @@ the recorded dog (recovery). His death also clears the record.
   mixins on `WolfRenderer#extractRenderState` and `LivingEntityRenderer#setupRotations`)
   so they stack on top of EMF animations. **All pose numbers live in
   `ScooterPoseSpec`**; change them there.
-- **Chases small animals** (`ScooterChaseGoal`, tag `#gremlins:scooter_chases`, tamed
-  pets excluded at runtime) without ever attacking. `canUse` is throttled like vanilla
-  target goals; tests call the unthrottled `canStart`.
+- **Chases rabbits obsessively** (`ScooterChaseGoal`, tag `#gremlins:scooter_chases`,
+  rabbits only; 26.3 has no squirrel): sprints, then darts and hops round it, barking
+  with growls mixed in, no time limit while it is within 16 blocks and his owner within
+  24; 3 s rest after losing it. `canUse` is throttled like vanilla target goals; tests
+  call the unthrottled `canStart`.
+- **Never harms anything:** `MobMixin` refuses him any target (which neutralises every
+  vanilla wolf target goal, and so melee and leap) and makes `doHurtTarget` deal
+  nothing; `WolfMixin` refuses him anger. Plain wolves are untouched.
 - **Lenient codecs:** an unknown trick or missing start tick in a save reads as idle,
   and an out-of-range trick id from the network reads as NONE, so bad data never drops
   the marker.

@@ -48,15 +48,17 @@ Underneath he is a vanilla wolf puppy that never grows up.
   you, sitting. There is only ever **one** Scooter per world: further collars just say
   "Scooter is already here". If he dies (`/kill`, the void) a new collar works again;
   `/gremlins gift reset` (operators) forgets him by hand.
-- He is puppy-sized and stays that way (golden dandelions don't affect him),
+- He is a small puppy and stays that way (golden dandelions don't affect him),
   **invulnerable** (even to creative players), can't breed, wears a red collar, and
   otherwise behaves like a tamed wolf (follows you, sits when you right-click him).
 - **Tricks:** any player (not spectators) within 16 blocks can say, anywhere in a chat
   message, at most once every 2 seconds:
   "bang bang" (while looking at him: he flops over belly-up, then rolls back up),
   "roll over", "lie down", "sit"/"stay", "up"/"come", "speak" (he barks).
-- He **chases rabbits, chickens, foxes, frogs, ocelots, armadillos and stray cats** for
-  fun when you're nearby, growling and barking, then trots back. He never hurts them.
+- He **chases rabbits like he can't stop** when you're nearby: he sprints after one,
+  darts and hops round it, barking and growling like crazy, for as long as it stays in
+  sight. He never hurts it, and **he never attacks anything**: he won't fight for you,
+  join your fights or bite back.
 
 He is deliberately invisible in game until the collar is handed over: `/gremlins`
 doesn't list him and nothing mentions him at startup.
@@ -109,7 +111,8 @@ drop rules, the `/gremlins` command, that the winged icon's definition still mat
 vanilla's armour-trim materials, and that the worn model's equipment asset has the
 chestplate and wings layers with vanilla's netherite trim darkening. It also covers
 the Scooter module: the collar and its one-per-world rule, his look, size,
-invulnerability and no-breeding rule, every chat trick, and the chase. A failing test
+invulnerability and no-breeding rule, every chat trick, the chase, and that he never
+attacks anything. A failing test
 fails the build. To run only the tests:
 
 ```bash
