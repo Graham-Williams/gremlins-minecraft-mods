@@ -36,7 +36,7 @@ fabricApi {
         createSourceSet = true
         modId = "gremlins-test"
         enableGameTests = true
-        enableClientGameTests = false
+        enableClientGameTests = true
         eula = true
     }
 }
@@ -48,6 +48,10 @@ loom {
             property "gremlins.expectedVersion", project.version.toString()
             // Per-test results, JUnit XML.
             property "fabric-api.gametest.report-file", layout.buildDirectory.file("gametest/junit.xml").get().asFile.absolutePath
+        }
+        clientGameTest {
+            // Where ScooterClientGameTest saves its pose screenshots.
+            property "gremlins.screenshotDir", layout.buildDirectory.dir("scooter-screenshots").get().asFile.absolutePath
         }
     }
 }

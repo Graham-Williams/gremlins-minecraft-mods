@@ -10,6 +10,9 @@
     "fabric-gametest": [
       "com.grahamwilliams.gremlins.test.GremlinsGameTests",
       "com.grahamwilliams.gremlins.test.ScooterGameTests"
+    ],
+    "fabric-client-gametest": [
+      "com.grahamwilliams.gremlins.test.client.ScooterClientGameTest"
     ]
   },
   "depends": {
