@@ -8,7 +8,8 @@
   "environment": "*",
   "entrypoints": {
     "fabric-gametest": [
-      "com.grahamwilliams.gremlins.test.GremlinsGameTests"
+      "com.grahamwilliams.gremlins.test.GremlinsGameTests",
+      "com.grahamwilliams.gremlins.test.ScooterGameTests"
     ]
   },
   "depends": {
