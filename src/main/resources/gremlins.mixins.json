@@ -3,6 +3,8 @@
   "package": "com.grahamwilliams.gremlins.mixin",
   "compatibilityLevel": "JAVA_25",
   "mixins": [
+    "AgeableMobAccessor",
+    "AgeableMobMixin",
     "AnimalMixin",
     "EntityMixin",
     "WolfMixin"

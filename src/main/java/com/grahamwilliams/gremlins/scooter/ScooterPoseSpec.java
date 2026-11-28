@@ -17,12 +17,13 @@ public final class ScooterPoseSpec {
     private ScooterPoseSpec() {
     }
 
+    // Sized for the puppy (baby wolf) body.
     /** Height of the roll pivot above his feet. */
-    public static final float PIVOT_PX = 10.0F;
+    public static final float PIVOT_PX = 5.0F;
     /** How far he drops while on his side or back. */
-    public static final float DROP_PX = 7.0F;
+    public static final float DROP_PX = 3.0F;
     /** How far "lie down" lowers him (legs sink into the floor so he looks flat). */
-    public static final float LIE_DROP_PX = 7.0F;
+    public static final float LIE_DROP_PX = 3.0F;
 
     // Bang bang: standing pose, 3.6 s in all.
     /** Falls to {@link #BANG_TIP_DEGREES} with ease-in. */

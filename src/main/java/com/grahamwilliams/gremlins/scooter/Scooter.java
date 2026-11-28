@@ -1,6 +1,7 @@
 package com.grahamwilliams.gremlins.scooter;
 
 import com.grahamwilliams.gremlins.Gremlins;
+import com.grahamwilliams.gremlins.mixin.AgeableMobAccessor;
 import net.fabricmc.fabric.api.attachment.v1.AttachmentRegistry;
 import net.fabricmc.fabric.api.attachment.v1.AttachmentSyncPredicate;
 import net.fabricmc.fabric.api.attachment.v1.AttachmentType;
@@ -33,8 +34,8 @@ import org.jspecify.annotations.Nullable;
 /**
  * Scooter module: one unique, named companion dog.
  *
- * <p>Scooter is a vanilla {@link Wolf} (so resource packs that re-model wolves still
- * animate him) made terrier-sized, invulnerable and unable to breed, wearing the
+ * <p>Scooter is a vanilla {@link Wolf} in the age-locked puppy (baby wolf) body,
+ * invulnerable and unable to breed, wearing the
  * {@code gremlins:scooter} wolf variant. The {@link #STATE} attachment marks him; every
  * Scooter behaviour checks it, so no other wolf is affected. Scooter's Collar summons
  * him, at most once per world ({@link ScooterRecord}); chat phrases make him do tricks
@@ -47,8 +48,11 @@ public final class Scooter {
     /** His custom name. */
     public static final String NAME = "Scooter";
 
-    /** Base value of the {@code minecraft:scale} attribute: terrier-sized. */
-    public static final double SCALE = 0.6;
+    /**
+     * Base value of the {@code minecraft:scale} attribute. He has the puppy (baby wolf)
+     * body, which is already terrier-sized at 1.0.
+     */
+    public static final double SCALE = 1.0;
 
     public static final ResourceKey<WolfVariant> VARIANT =
             ResourceKey.create(Registries.WOLF_VARIANT, Gremlins.id("scooter"));
@@ -125,6 +129,9 @@ public final class Scooter {
      */
     public static void makeScooter(Wolf wolf, ServerPlayer owner) {
         wolf.tame(owner);
+        // A puppy for good: the baby wolf body, age-locked (AgeableMobMixin keeps it so).
+        wolf.setBaby(true);
+        ((AgeableMobAccessor) wolf).gremlins$setAgeLocked(true);
         wolf.setOrderedToSit(true);
         wolf.setInSittingPose(true);
         wolf.setCustomName(Component.literal(NAME));
