@@ -70,8 +70,7 @@ public class ScooterChatClientGameTest implements FabricClientGameTest {
             chat(context, "lie down");
             awaitServer(context, world, id, wolf -> Scooter.state(wolf).trick() == Trick.LIE_DOWN,
                     "'lie down' did not lay him down again");
-            lookAt(world, id); // he may have wandered since he was summoned
-            chat(context, "bang bang");
+            bangBang(context, world, id); // aims first: he may have wandered since he was summoned
             awaitServer(context, world, id, wolf -> Scooter.state(wolf).trick() == Trick.BANG_BANG,
                     "'bang bang' (looking at him) did not flop him");
             awaitClient(context, id, Trick.BANG_BANG, "the flop did not reach the client");
@@ -107,8 +106,7 @@ public class ScooterChatClientGameTest implements FabricClientGameTest {
             chat(context, "lie down"); // hold him still so the speaker can look at him
             awaitServer(context, world, id, wolf -> Scooter.state(wolf).trick() == Trick.LIE_DOWN,
                     "'lie down' did not lay him down near a rabbit");
-            lookAt(world, id);
-            chat(context, "bang bang");
+            bangBang(context, world, id);
             awaitServer(context, world, id, wolf -> Scooter.state(wolf).trick() == Trick.BANG_BANG,
                     "'bang bang' did not flop him near a rabbit");
             awaitClient(context, id, Trick.BANG_BANG, "the flop near a rabbit did not reach the client");
@@ -141,6 +139,17 @@ public class ScooterChatClientGameTest implements FabricClientGameTest {
             player.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
             wolf.interact(player, InteractionHand.MAIN_HAND, wolf.position());
         });
+    }
+
+    /**
+     * Says "bang bang" while looking at him: waits out the speaker cooldown, then aims
+     * (server-side, synced to the client) right before sending, so nothing can drift.
+     */
+    private static void bangBang(ClientGameTestContext context, TestSingleplayerContext world, UUID id) {
+        context.waitTicks(41);
+        lookAt(world, id);
+        context.waitTicks(2);
+        context.runOnClient(minecraft -> minecraft.player.connection.sendChat("bang bang"));
     }
 
     /** Turns the server-side player to look straight at him (as a real player would). */

@@ -71,9 +71,11 @@ import net.minecraft.world.entity.animal.wolf.Wolf;
 import net.minecraft.world.entity.animal.wolf.WolfSoundVariants;
 import net.minecraft.world.entity.animal.wolf.WolfVariant;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.DyeColor;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.GameType;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.storage.TagValueInput;
 import net.minecraft.world.level.storage.TagValueOutput;
@@ -1052,6 +1054,7 @@ public class ScooterGameTests {
     public void belowTheWorldHeIsRescued(GameTestHelper helper) {
         ServerLevel level = helper.getLevel();
         floor(helper);
+        BlockPos spawn = groundAtSpawn(level);
         ServerPlayer owner = helper.makeMockServerPlayerInLevel();
         try {
             placeOwner(helper, owner, new Vec3(1.5, 1.0, 1.5));
@@ -1069,15 +1072,121 @@ public class ScooterGameTests {
             stray.teleportTo(stray.getX(), level.getMinY() - 70.0, stray.getZ());
             stray.checkBelowWorld();
             helper.assertTrue(stray.isAlive() && stray.getHealth() == full, "with his owner away he was hurt below the world");
-            BlockPos spawn = level.getRespawnData().pos();
-            helper.assertTrue(stray.getY() >= level.getMinY() && Math.abs(stray.getX() - (spawn.getX() + 0.5)) < 2.0
-                            && Math.abs(stray.getZ() - (spawn.getZ() + 0.5)) < 2.0,
-                    "with his owner away he was not moved to the spawn point (" + stray.position() + " vs " + spawn + ")");
+            assertNearSpawnOnGround(helper, stray, spawn, "with his owner away");
             stray.discard();
         } finally {
             level.getServer().getPlayerList().remove(owner);
         }
         helper.succeed();
+    }
+
+    /** If his owner is below the world too, he goes to the spawn point, not to his owner. */
+    @GameTest(padding = PADDING)
+    public void ownerBelowTheWorldIsNotADestination(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        floor(helper);
+        BlockPos spawn = groundAtSpawn(level);
+        ServerPlayer owner = helper.makeMockServerPlayerInLevel();
+        try {
+            Wolf scooter = makeScooter(helper, owner, new Vec3(4.5, 1.0, 4.5));
+            Vec3 at = helper.absoluteVec(new Vec3(1.5, 1.0, 1.5));
+            owner.snapTo(at.x, level.getMinY() - 70.0, at.z, 0.0F, 0.0F);
+            scooter.teleportTo(scooter.getX(), level.getMinY() - 70.0, scooter.getZ());
+            scooter.checkBelowWorld();
+            helper.assertTrue(scooter.isAlive(), "he died below the world");
+            assertNearSpawnOnGround(helper, scooter, spawn, "with his owner below the world");
+            scooter.discard();
+        } finally {
+            level.getServer().getPlayerList().remove(owner);
+        }
+        helper.succeed();
+    }
+
+    /** A leashed Scooter rescued from the void is let off the lead, and the lead drops as an item. */
+    @GameTest(padding = PADDING)
+    public void voidRescueDropsTheLead(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        floor(helper);
+        ServerPlayer owner = helper.makeMockServerPlayerInLevel();
+        try {
+            placeOwner(helper, owner, new Vec3(1.5, 1.0, 1.5));
+            Wolf scooter = makeScooter(helper, owner, new Vec3(2.5, 1.0, 2.5));
+            scooter.setLeashedTo(owner, true);
+            helper.assertTrue(scooter.isLeashed(), "control: he could not be leashed");
+            scooter.teleportTo(scooter.getX(), level.getMinY() - 70.0, scooter.getZ());
+            scooter.checkBelowWorld();
+            helper.assertFalse(scooter.isLeashed(), "he is still on the lead after the rescue");
+            List<ItemEntity> leads = level.getEntitiesOfClass(ItemEntity.class, scooter.getBoundingBox().inflate(3.0),
+                    item -> item.getItem().is(Items.LEAD));
+            helper.assertValueEqual(leads.size(), 1, "lead items dropped where he was rescued to");
+            leads.forEach(ItemEntity::discard);
+        } finally {
+            level.getServer().getPlayerList().remove(owner);
+        }
+        helper.succeed();
+    }
+
+    /**
+     * Below the End with his owner offline: the End's column is void, so he must go to
+     * the world spawn in its own dimension (the overworld), on solid ground, alive.
+     */
+    @GameTest(maxTicks = 40)
+    public void rescuedFromTheEndToTheWorldSpawn(GameTestHelper helper) {
+        ServerLevel overworld = helper.getLevel().getServer().overworld();
+        BlockPos spawn = groundAtSpawn(overworld);
+        // Keep the spawn chunk loaded, so the dog moved there can be looked up.
+        overworld.setChunkForced(spawn.getX() >> 4, spawn.getZ() >> 4, true);
+        helper.runAfterDelay(5, () -> {
+            try {
+                ServerLevel end = helper.getLevel().getServer().getLevel(Level.END);
+                helper.assertTrue(end != null, "control: the test server has no End");
+                ServerPlayer away = (ServerPlayer) helper.makeMockServerPlayer(GameType.SURVIVAL); // offline
+                Wolf wolf = EntityTypes.WOLF.create(end, EntitySpawnReason.MOB_SUMMONED);
+                wolf.snapTo(20000.5, end.getMinY() - 70.0, 20000.5, 0.0F, 0.0F);
+                Scooter.makeScooter(wolf, away);
+                helper.assertTrue(end.addFreshEntity(wolf), "control: the End refused the wolf");
+                UUID id = wolf.getUUID();
+                float full = wolf.getHealth();
+                wolf.checkBelowWorld();
+                Entity found = null;
+                for (ServerLevel candidate : helper.getLevel().getServer().getAllLevels()) {
+                    Entity entity = candidate.getEntity(id);
+                    if (entity != null && !entity.isRemoved()) {
+                        found = entity;
+                    }
+                }
+                helper.assertTrue(found instanceof Wolf, "he is gone after the rescue: " + found);
+                Wolf rescued = (Wolf) found;
+                helper.assertTrue(rescued.isAlive() && rescued.getHealth() == full, "he was hurt below the End");
+                helper.assertTrue(Scooter.isScooter(rescued), "the rescued wolf is not Scooter any more");
+                helper.assertTrue(rescued.level() == overworld,
+                        "he was not moved to the world spawn's dimension: " + rescued.level());
+                assertNearSpawnOnGround(helper, rescued, spawn, "rescued from the End");
+                rescued.discard();
+                helper.succeed();
+            } finally {
+                overworld.setChunkForced(spawn.getX() >> 4, spawn.getZ() >> 4, false);
+            }
+        });
+    }
+
+    /**
+     * The world spawn column of the test world is empty void, so put one block of ground
+     * at the spawn point (idempotent, shared by tests) and return the spawn position.
+     */
+    private static BlockPos groundAtSpawn(ServerLevel level) {
+        ServerLevel overworld = level.getServer().overworld();
+        BlockPos spawn = overworld.getRespawnData().pos();
+        overworld.setBlockAndUpdate(spawn.below(), Blocks.STONE.defaultBlockState());
+        return spawn;
+    }
+
+    private static void assertNearSpawnOnGround(GameTestHelper helper, Wolf wolf, BlockPos spawn, String when) {
+        helper.assertTrue(Math.abs(wolf.getX() - (spawn.getX() + 0.5)) < 2.0 && Math.abs(wolf.getZ() - (spawn.getZ() + 0.5)) < 2.0,
+                when + ", he was not moved to the spawn point (" + wolf.position() + " vs " + spawn + ")");
+        BlockPos below = BlockPos.containing(wolf.getX(), wolf.getY() - 0.5, wolf.getZ());
+        helper.assertFalse(wolf.level().getBlockState(below).getCollisionShape(wolf.level(), below).isEmpty(),
+                when + ", he is not on solid ground (" + wolf.position() + ", below: " + wolf.level().getBlockState(below) + ")");
     }
 
     /** A flop or roll while he sits leaves him sitting afterwards. */
