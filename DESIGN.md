@@ -296,7 +296,7 @@ optional UUID; data-fix type null, which Fabric API allows). Once he is summoned
 holds his UUID: a further collar only shows "Scooter is already here" on the action
 bar and is not consumed, and the give command refuses. The record is set, and the
 collar consumed, only once the level has accepted the new wolf (`addFreshEntity`
-returned true). When he dies (`/kill`, the void) an `AFTER_DEATH` listener clears the
+returned true). When he dies (only `/kill` can do it) an `AFTER_DEATH` listener clears the
 record if the UUID matches, so a new collar works. `/gremlins gift reset` clears it by
 hand; it does not remove any entity, so after a reset with the old dog still alive the
 next collar makes a second one.
@@ -347,7 +347,8 @@ and synced to every client. Every Scooter behaviour checks it; no other wolf cha
 - **Invulnerable:** `setPermanentlyInvulnerable(true)` (26.3 renamed `setInvulnerable`).
   Vanilla still lets creative-mode players hurt invulnerable entities, so
   `EntityMixin` makes `isInvulnerableToBase` true for Scooter against anything that
-  does not bypass invulnerability: `/kill` and the void are the only ways he dies.
+  does not bypass invulnerability, and the void rescue below catches out-of-world
+  damage, so `/kill` is the only way he dies.
   Creative players are otherwise trusted: one could craft a spawn egg whose entity
   data carries the attachment and so clone him.
 - **Never breeds:** `AnimalMixin` makes `canFallInLove` false and cancels `setInLove`;
@@ -360,9 +361,17 @@ and synced to every client. Every Scooter behaviour checks it; no other wolf cha
   hold the lead (so the owner can still tie him to a fence or pass the lead to a mob).
   Otherwise a stranger could lead him away, or into the void.
 - **Void:** out-of-world damage bypasses invulnerability, so `LivingEntityMixin`
-  intercepts `onBelowWorld` for him: he is moved to his owner if they are in the
-  server's player list and in the same dimension, else to the top of the level's
-  spawn point, with no damage and his leash dropped. `/kill` (generic kill) is
+  intercepts `onBelowWorld` for him and `Scooter.rescueFromVoid` moves him, unhurt, to
+  the first safe destination of: (1) solid ground below his owner, if the owner is in
+  the server's player list, alive, not a spectator, in the same dimension and not below
+  the world; (2) the world spawn in its own dimension (normally the overworld, so out
+  of the End or the Nether he crosses over with a `TeleportTransition`), on solid
+  ground in the spawn column or up to 8 blocks round it; (3) the overworld spawn the
+  same way. A safe spot is a colliding block with two clear, lava-free blocks above,
+  searched top-down and, in a ceiling dimension, from below the roof, so never on the
+  Nether roof and never back over the void (no rescue loops). Only a world with no
+  ground at all near spawn gets the bare spawn point. A lead he was on is removed and
+  dropped as an item where he lands (not into the void). `/kill` (generic kill) is
   unaffected and still kills him, which clears the record.
 - **Tricks in water:** `ScooterTrickGoal` holds only the move and look flags, so
   vanilla's `FloatGoal` (jump flag) keeps him afloat during a flop or roll.

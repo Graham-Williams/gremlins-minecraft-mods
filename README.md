@@ -46,13 +46,14 @@ Underneath he is a vanilla wolf puppy that never grows up.
 - **Scooter's Collar** summons him. It has no recipe: an operator gives it with
   `/gremlins gift [player]`. Use it and he appears at your feet, tamed to
   you, sitting. There is only ever **one** Scooter per world: further collars just say
-  "Scooter is already here". If he dies (`/kill`, the void) a new collar works again;
+  "Scooter is already here". If he dies (only `/kill` can do that) a new collar works again;
   `/gremlins gift reset` (operators) forgets him by hand.
 - He is a small puppy and stays that way (golden dandelions don't affect him),
   **invulnerable** (even to creative players), can't breed, wears a red collar, and
   otherwise behaves like a tamed wolf (follows you, sits when you right-click him).
   Only his owner can put him on a lead, and if he falls out of the world he is brought
-  back to his owner (or the spawn point) unhurt; only `/kill` can kill him. A trick
+  back to his owner (or the world spawn, even from the End or the Nether) unhurt; only
+  `/kill` can kill him. A trick
   done while he sits leaves him sitting afterwards.
 - **Tricks:** any player (not spectators) within 16 blocks can say, anywhere in a chat
   message, at most once every 2 seconds:

@@ -260,16 +260,21 @@ the recorded dog (recovery). His death also clears the record.
   only (`ScooterPose.IS_SCOOTER`), puppy body only, hidden while invisible. Plane
   coordinates are hard-coded from the approved preview's `fur.json`.
 - **Invulnerable** (`setPermanentlyInvulnerable`; 26.3 has no `setInvulnerable`), and
-  `EntityMixin` extends that to creative-mode players, so only `/kill` and the void
-  (damage that bypasses invulnerability) can kill him. **Cannot breed** (`AnimalMixin`
+  `EntityMixin` extends that to creative-mode players, and the void rescue (below)
+  catches out-of-world damage, so only `/kill` can kill him. **Cannot breed** (`AnimalMixin`
   blocks love mode, `WolfMixin` blocks `canMate` both ways and returns no offspring
   from `getBreedOffspring`, which also covers a wolf spawn egg used on him).
 - **Leash and void.** Only his owner can leash him (`WolfMixin` overrides
   `canHaveALeashAttachedTo`; moving a lead the owner holds onto a fence or mob still
   works), so nobody else can drag him off. Falling out of the world (damage that
-  bypasses invulnerability) never kills him: `LivingEntityMixin` rescues him to his
-  owner if they are online in the same dimension, else to the spawn point, unhurt.
-  `/kill` still kills him and clears the record.
+  bypasses invulnerability) never kills him: `LivingEntityMixin` calls
+  `Scooter.rescueFromVoid`, which lands him, unhurt, on solid ground below his owner
+  (online, alive, not spectating, same dimension, not below the world themselves), else
+  at the world spawn in its own dimension (so out of the End or Nether he goes to the
+  overworld spawn), searching up to 8 blocks round it, never on the Nether roof, else
+  the overworld spawn. A lead he was on drops as an item where he lands. `/kill` still
+  kills him and clears the record. Tests force-load the spawn chunk to find a dog moved
+  there, and put a block of ground at the (void) test-world spawn.
 - **Tricks keep a sit.** A flop or roll from sitting leaves the sit order in place, so
   he is still sitting afterwards; from lying down he gets up. `ScooterTrickGoal` holds
   only move and look, never jump, so vanilla's float goal keeps him up in water.
