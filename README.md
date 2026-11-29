@@ -54,7 +54,8 @@ Underneath he is a vanilla wolf puppy that never grows up.
 - **Tricks:** any player (not spectators) within 16 blocks can say, anywhere in a chat
   message, at most once every 2 seconds:
   "bang bang" (while looking at him: he flops over belly-up, then rolls back up),
-  "roll over", "lie down", "sit"/"stay", "up"/"come", "speak" (he barks).
+  "roll over", "lie down" (until another trick or your right-click), "speak" (he
+  barks). Sitting and standing are your right-click, as for any tamed wolf.
 - He **chases rabbits like he can't stop** when you're nearby: he sprints after one,
   darts and hops round it, barking and growling like crazy, for as long as it stays in
   sight. He never hurts it, and **he never attacks anything**: he won't fight for you,

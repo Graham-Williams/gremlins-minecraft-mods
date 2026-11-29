@@ -85,7 +85,7 @@ test fails**. Per-test results land in `build/gametest/junit.xml`; the run direc
   range; lying down ends by getting up; the pose curves hit their key frames; plain
   wolves ignore chat; spectators are ignored and each speaker has a 2 s cooldown; the
   chase goal only starts for a visible rabbit (nothing else) near a free, unleashed
-  Scooter with his owner close, growls on lock-on, stops when he is told to sit, lets
+  Scooter with his owner close, growls on lock-on, stops when his owner sits him, lets
   go when his owner is far and rests 3 s; he chases a rabbit for 11 s, still moving and
   still barking and growling after 8.5 s, without hurting it; he never targets, gets
   angry or bites, whether his owner is hurt, his owner hits something, he is hit, or
@@ -122,9 +122,11 @@ test fails**. Per-test results land in `build/gametest/junit.xml`; the run direc
 - **End-to-end chat test** (`test/client/ScooterChatClientGameTest`, also run by
   `runClientGameTest`): the client player types real chat through its connection;
   the test waits for Scooter's state on the server and for the synced trick on the
-  client, for every trick, with and without a rabbit in view (sit and lie down must
-  hold through a chase), then opens a **second world in the same session** and
-  checks he obeys at once. The server game tests call `ScooterTricks.onChat` directly,
+  client, for every trick, with and without a rabbit in view (a right-click sit and
+  lie down must hold through a chase; "sit"/"up" in chat must do nothing; the owner's
+  right-click stands him and gets him up from lying), then opens a **second world in
+  the same session** and checks he obeys "lie down" at once. Sitting and standing are
+  driven by a server-side `wolf.interact` from the real player. The server game tests call `ScooterTricks.onChat` directly,
   so only this test covers the real chat path. Aim the player at him (server-side
   teleport with rotation) before "bang bang": he wanders.
 - **Gotcha: never keep per-player state in a JVM-wide static keyed on the server tick
@@ -264,7 +266,9 @@ the recorded dog (recovery). His death also clears the record.
   runs on the server thread): any non-spectator player within 16 blocks, at most one
   obeyed command per speaker per 2 s (stamped on the player entity, see the gotcha
   above); first matching phrase wins:
-  bang bang (speaker must look at him), roll over, lie down, sit/stay, up/come, speak.
+  bang bang (speaker must look at him), roll over, lie down, speak. **No sit/stay or
+  up/come chat commands** (removed on purpose; a test checks they do nothing): sitting
+  and standing are vanilla's owner right-click, which also gets him up from lying.
   Matching uses word boundaries. Mid flop or roll only another flop or roll gets
   through. Poses are drawn client-side by pose-stack transforms (`ScooterPose`, via
   mixins on `WolfRenderer#extractRenderState` and `LivingEntityRenderer#setupRotations`)

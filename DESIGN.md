@@ -359,7 +359,8 @@ spectators; each speaker gets at most one obeyed command per 2 s. The cooldown s
 the player entity, so it dies with the entity and the server; a JVM-wide map once
 outlived the integrated server and blocked every command after a second singleplayer
 world was opened. A stamp later than the current tick counts as expired. The message
-is lower-cased and matched anywhere, with word boundaries ("cup" is not "up"); the
+is lower-cased and matched anywhere, with word boundaries ("unspeakable" is not
+"speak"); the
 first phrase in this order that matches, and whose condition holds, wins:
 
 | Phrase | Effect |
@@ -367,14 +368,16 @@ first phrase in this order that matches, and whose condition holds, wins:
 | bang bang | needs the speaker looking at him (eye-line within 15 degrees of his centre, or hitting his box inflated by 0.3, with line of sight): flops onto his back, holds, rolls on round to his feet |
 | roll over | one full roll about his long axis |
 | lie down | lies flat; kept in place by the vanilla sit order but drawn standing-and-lowered, not sitting |
-| sit / stay | vanilla sit order |
-| up / come | stands, resumes following |
 | speak | barks once (`gremlins:entity.scooter.bark`: three recordings of his own bark) |
 
+There are deliberately no chat commands to sit or stand him: "sit", "stay", "up" and
+"come" do nothing. Sitting and standing are vanilla's owner right-click only.
+
 Bang bang and roll over clear sitting and lying when they start; while one plays, only
-another bang bang or roll over gets through. Lying ends on up/come/sit, a flop or roll,
-or the owner's right-click (the tick sees the sit order gone), and he then gets up over
-0.3 s. Barking does not get him up. Tricks are server-authoritative; clients only draw
+another bang bang or roll over gets through. Lying ends on a flop or roll, or the
+owner's right-click (the tick sees the sit order gone, clears the sitting pose, which
+vanilla's sit goal would leave set if it never started, e.g. off the ground), and he
+then gets up over 0.3 s. Barking does not get him up. Tricks are server-authoritative; clients only draw
 the synced state. A `ScooterTrickGoal` at priority 0 takes the move/look/jump flags
 during a flop or roll so he holds still.
 
@@ -403,7 +406,7 @@ growls (`gremlins:entity.scooter.growl`) and sprints after it at speed 1.7. Once
 circle round it, with excited hops. All the while he barks every 0.5-1.2 s, with a
 growl instead of a bark every 3-5 s; the sounds are played on the server, so everyone
 nearby hears them. There is no time limit: he keeps on while the rabbit stays within
-16 blocks and his owner within 24. When he loses it (or is told to sit, lie down or do
+16 blocks and his owner within 24. When he loses it (or is sat by his owner, lies down or does
 a trick) he rests 3 s and will go again. Past 24 blocks from his owner he lets go, and
 vanilla follow and teleport bring him back.
 
