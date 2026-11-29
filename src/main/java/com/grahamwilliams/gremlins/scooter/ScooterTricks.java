@@ -1,10 +1,7 @@
 package com.grahamwilliams.gremlins.scooter;
 
 import com.grahamwilliams.gremlins.scooter.ScooterState.Trick;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
-import java.util.UUID;
 import java.util.Locale;
 import java.util.function.BiPredicate;
 import java.util.regex.Pattern;
@@ -29,8 +26,6 @@ public final class ScooterTricks {
     /** After a speaker's command is acted on, their next one is ignored for this long. */
     public static final int SPEAKER_COOLDOWN_TICKS = 40;
 
-    /** Server tick count of each speaker's last obeyed command. */
-    private static final Map<UUID, Integer> LAST_COMMAND = new HashMap<>();
 
     /** "bang bang" needs the speaker looking within this many degrees of him. */
     public static final double LOOK_CONE_DEGREES = 15.0;
@@ -67,8 +62,8 @@ public final class ScooterTricks {
             return;
         }
         int now = speaker.level().getServer().getTickCount();
-        Integer last = LAST_COMMAND.get(speaker.getUUID());
-        if (last != null && now - last < SPEAKER_COOLDOWN_TICKS) {
+        Integer last = speaker.getAttached(Scooter.LAST_COMMAND_TICK);
+        if (last != null && now >= last && now - last < SPEAKER_COOLDOWN_TICKS) {
             return;
         }
         String text = message.toLowerCase(Locale.ROOT);
@@ -80,13 +75,13 @@ public final class ScooterTricks {
             }
         }
         if (obeyed) {
-            LAST_COMMAND.put(speaker.getUUID(), now);
+            speaker.setAttached(Scooter.LAST_COMMAND_TICK, now);
         }
     }
 
     /** Forgets one speaker's cooldown (used by tests). */
-    public static void clearCooldown(UUID speaker) {
-        LAST_COMMAND.remove(speaker);
+    public static void clearCooldown(ServerPlayer speaker) {
+        speaker.removeAttached(Scooter.LAST_COMMAND_TICK);
     }
 
     /** Returns true if he acted on the message. */

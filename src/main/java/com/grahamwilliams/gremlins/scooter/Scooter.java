@@ -78,6 +78,16 @@ public final class Scooter {
             .syncWith(ScooterState.STREAM_CODEC, AttachmentSyncPredicate.all())
             .buildAndRegister(Gremlins.id("scooter"));
 
+    /**
+     * On a player: server tick count of their last chat command he obeyed (the 2 s
+     * per-speaker cooldown). Not saved, not synced, and gone with the player entity, so
+     * it can never outlive the server it was counted on. (A JVM-wide map once did: in
+     * singleplayer, opening another world restarts the tick count, and every command
+     * read as "too soon" for as long as the previous world had run.)
+     */
+    public static final AttachmentType<Integer> LAST_COMMAND_TICK =
+            AttachmentRegistry.create(Gremlins.id("scooter_last_command"));
+
     /** {@code gremlins:scooters_collar}: summons him. */
     public static final Item COLLAR = registerCollar();
 
