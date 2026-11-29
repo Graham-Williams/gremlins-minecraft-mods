@@ -265,9 +265,17 @@ it, the collar is in no creative tab and has no recipe, there are no advancement
 toasts or join messages, and nothing naming him is logged at INFO or above. Assets,
 lang and code are fine because they only show once he exists.
 
-Known op-only leaks, accepted: an operator's tab completion lists the item
-`gremlins:scooters_collar` under `/give`, `/clear` and `/item`, and the sound events
-`gremlins:entity.scooter.bark` and `.growl` under `/playsound`; and giving the collar
+All registered, synced and saved IDs are neutral, because Fabric's registry-mismatch
+disconnect screen lists missing IDs and command completion lists item and sound IDs:
+item `gremlins:red_collar`, sounds `gremlins:entity.wolf.yap` and
+`gremlins:entity.wolf.grumble` (files under `sounds/entity/wolf_extra/`), wolf variant
+`gremlins:wheaten`, attachments `gremlins:pet_state` and `gremlins:command_cooldown`,
+entity tag `#gremlins:chased_by_pet`, saved data `pet_record`. Only Java class names,
+wolf texture file names (paths inside the synced variant data, never displayed) and
+the lang value "Scooter's Collar" still say his name. No startup log line mentions
+him.
+
+Known op-only leak, accepted: giving the collar
 from the server console prints the INFO feedback line "Gave Scooter's Collar to
 <player>" to the console. To keep the rest quiet, the op subcommand is named
 `/gremlins gift`, its feedback (give and reset) is never broadcast to other operators,
@@ -277,13 +285,13 @@ Forever" advancement if the owner lacks it; that happens after the handover.
 
 ### Scooter's Collar and the one-per-world rule
 
-`gremlins:scooters_collar` (stack size 1, rare) has no recipe; ops give it with
+`gremlins:red_collar` ("Scooter's Collar"; stack size 1, rare) has no recipe; ops give it with
 `/gremlins gift [player]` (permission level 2, on the `gift` node so bare
 `/gremlins` stays open). Using it, in the air or on a block, spawns Scooter at the
 user's feet facing their way, tamed to them, sitting, named "Scooter", and consumes
 the collar.
 
-`ScooterRecord` is `SavedData` on the overworld (`data/gremlins/scooter.dat`, an
+`ScooterRecord` is `SavedData` on the overworld (`data/gremlins/pet_record.dat`, an
 optional UUID; data-fix type null, which Fabric API allows). Once he is summoned it
 holds his UUID: a further collar only shows "Scooter is already here" on the action
 bar and is not consumed, and the give command refuses. The record is set, and the
@@ -293,7 +301,7 @@ record if the UUID matches, so a new collar works. `/gremlins gift reset` clears
 hand; it does not remove any entity, so after a reset with the old dog still alive the
 next collar makes a second one.
 
-The `gremlins:scooter` attachment codec is lenient: an unknown trick or a missing
+The `gremlins:pet_state` attachment codec is lenient: an unknown trick or a missing
 start tick reads as idle, and the network codec maps an out-of-range trick id to NONE,
 so a bad save or packet can never drop the marker.
 
@@ -303,7 +311,7 @@ He is a vanilla `Wolf` with the puppy (baby wolf) body. Fresh Animations replace
 only the adult wolf model, not the baby one, so he renders with vanilla's
 `BabyWolfModel` whether or not that pack is loaded, and the hair planes (below) line
 up with it. The marker is the Fabric data attachment
-`gremlins:scooter` (`ScooterState`: current trick and its start game time), persistent
+`gremlins:pet_state` (`ScooterState`: current trick and its start game time), persistent
 and synced to every client. Every Scooter behaviour checks it; no other wolf changes.
 `Scooter.makeScooter` sets everything else:
 
@@ -312,7 +320,7 @@ and synced to every client. Every Scooter behaviour checks it; no other wolf cha
   golden dandelion (vanilla's age-lock toggle) does nothing to him and is not used up,
   `setAgeLocked(false)` is ignored, and any `setAge` to adult age is ignored, so growth
   ticks, feeding age-ups and `setBaby(false)` all leave him a puppy.
-- **Look:** wolf variant `gremlins:scooter` (`data/gremlins/wolf_variant/scooter.json`)
+- **Look:** wolf variant `gremlins:wheaten` (`data/gremlins/wolf_variant/wheaten.json`)
   with an empty `spawn_conditions`, so variant selection never picks it. The baby
   assets `textures/entity/wolf/scooter{,_tame,_angry}_baby.png` (32x32,
   `BabyWolfModel` layout) are what he wears. The adult assets
@@ -347,6 +355,20 @@ and synced to every client. Every Scooter behaviour checks it; no other wolf cha
   `getBreedOffspring` return null when either parent is him (a wolf spawn egg used on
   him calls it directly). No puppy can inherit the variant. Feeding still heals him.
 
+- **Leash:** only his owner can leash him. `WolfMixin` overrides
+  `canHaveALeashAttachedTo`: the entity must be his owner, or his owner must already
+  hold the lead (so the owner can still tie him to a fence or pass the lead to a mob).
+  Otherwise a stranger could lead him away, or into the void.
+- **Void:** out-of-world damage bypasses invulnerability, so `LivingEntityMixin`
+  intercepts `onBelowWorld` for him: he is moved to his owner if they are in the
+  server's player list and in the same dimension, else to the top of the level's
+  spawn point, with no damage and his leash dropped. `/kill` (generic kill) is
+  unaffected and still kills him, which clears the record.
+- **Tricks in water:** `ScooterTrickGoal` holds only the move and look flags, so
+  vanilla's `FloatGoal` (jump flag) keeps him afloat during a flop or roll.
+- **Collar on the client** returns `CONSUME` (no swing); the server's
+  `SUCCESS_SERVER` swings the hand on success, so a refused collar shows no swing.
+
 Otherwise vanilla tame behaviour: follows, teleports, sits on the owner's right-click.
 
 ### Chat tricks
@@ -368,12 +390,14 @@ first phrase in this order that matches, and whose condition holds, wins:
 | bang bang | needs the speaker looking at him (eye-line within 15 degrees of his centre, or hitting his box inflated by 0.3, with line of sight): flops onto his back, holds, rolls on round to his feet |
 | roll over | one full roll about his long axis |
 | lie down | lies flat; kept in place by the vanilla sit order but drawn standing-and-lowered, not sitting |
-| speak | barks once (`gremlins:entity.scooter.bark`: three recordings of his own bark) |
+| speak | barks once (`gremlins:entity.wolf.yap`: three recordings of his own bark) |
 
 There are deliberately no chat commands to sit or stand him: "sit", "stay", "up" and
 "come" do nothing. Sitting and standing are vanilla's owner right-click only.
 
-Bang bang and roll over clear sitting and lying when they start; while one plays, only
+Bang bang and roll over end lying when they start, but keep a sit order, so a dog who
+was sitting is sitting again when the trick ends (the renderer draws the trick, not
+the sit, meanwhile). While one plays, only
 another bang bang or roll over gets through. Lying ends on a flop or roll, or the
 owner's right-click (the tick sees the sit order gone, clears the sitting pose, which
 vanilla's sit goal would leave set if it never started, e.g. off the ground), and he
@@ -396,12 +420,12 @@ trick durations; `poseCurvesHitTheirKeyFrames` pins the key frames.
 ### Chasing rabbits
 
 `ScooterChaseGoal` (priority 5, just above follow-owner). Only rabbits are tagged
-`#gremlins:scooter_chases`; 26.3 has no squirrel. Tamed pets would be skipped at
+`#gremlins:chased_by_pet`; 26.3 has no squirrel. Tamed pets would be skipped at
 runtime if the tag ever grows.
 
 He chases as if he can't stop. Whenever he is free (not sitting, lying or mid-trick,
 not leashed) with his owner within 24 blocks and sees a rabbit within 12 blocks, he
-growls (`gremlins:entity.scooter.growl`) and sprints after it at speed 1.7. Once within
+growls (`gremlins:entity.wolf.grumble`) and sprints after it at speed 1.7. Once within
 2 blocks he does not stop: every few ticks he darts to a new point on a 1.8-block
 circle round it, with excited hops. All the while he barks every 0.5-1.2 s, with a
 growl instead of a bark every 3-5 s; the sounds are played on the server, so everyone
@@ -428,9 +452,9 @@ made to target, anger or bite, and that a rabbit chased for 11 s is unhurt.
 
 ### Sounds
 
-`assets/gremlins/sounds.json` defines `gremlins:entity.scooter.bark` (three recordings
-of his bark, `sounds/entity/scooter/bark1-3.ogg`) and `gremlins:entity.scooter.growl`
-(`sounds/entity/scooter/growl.ogg`, cut from a CC0 recording credited in README; one
+`assets/gremlins/sounds.json` defines `gremlins:entity.wolf.yap` (three recordings
+of his bark, `sounds/entity/wolf_extra/yap1-3.ogg`) and `gremlins:entity.wolf.grumble`
+(`sounds/entity/wolf_extra/grumble.ogg`, cut from a CC0 recording credited in README; one
 file, so swapping the cut is a copy). Both are used heavily while he chases.
 Their subtitles reuse vanilla's `subtitles.entity.wolf.bark` and `.growl`, so no
 subtitle names him. Bark pitch 0.9-1.1, growl 0.95-1.05 (`ScooterPoseSpec`).

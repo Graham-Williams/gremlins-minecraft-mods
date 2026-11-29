@@ -51,6 +51,9 @@ Underneath he is a vanilla wolf puppy that never grows up.
 - He is a small puppy and stays that way (golden dandelions don't affect him),
   **invulnerable** (even to creative players), can't breed, wears a red collar, and
   otherwise behaves like a tamed wolf (follows you, sits when you right-click him).
+  Only his owner can put him on a lead, and if he falls out of the world he is brought
+  back to his owner (or the spawn point) unhurt; only `/kill` can kill him. A trick
+  done while he sits leaves him sitting afterwards.
 - **Tricks:** any player (not spectators) within 16 blocks can say, anywhere in a chat
   message, at most once every 2 seconds:
   "bang bang" (while looking at him: he flops over belly-up, then rolls back up),
@@ -151,6 +154,6 @@ MIT — see `LICENSE`.
 
 ### Sound credits
 
-- Scooter's growl (`assets/gremlins/sounds/entity/scooter/growl.ogg`) is cut from
+- Scooter's growl (`assets/gremlins/sounds/entity/wolf_extra/grumble.ogg`) is cut from
   "Small dog barking and growling" by michorvath, https://freesound.org/s/388245/,
   released under CC0.

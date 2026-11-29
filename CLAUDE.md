@@ -76,7 +76,7 @@ test fails**. Per-test results land in `build/gametest/junit.xml`; the run direc
   exactly one crown and environmental or mob kills drop none; `/gremlins` runs for a
   source with no permissions and prints the version from `mod_version`, and never
   names the Scooter module. Scooter (`ScooterGameTests`): the collar summons a tamed,
-  sitting, named, invulnerable, scale-1.1, age-locked puppy with the `gremlins:scooter` variant,
+  sitting, named, invulnerable, scale-1.1, age-locked puppy with the `gremlins:wheaten` variant,
   the cute sound set and a red collar, and is consumed; a second collar and the give
   command are refused while he exists; reset is op-only and clears the record; the
   variant has no spawn conditions; state, scale, variant and invulnerability survive a
@@ -213,7 +213,7 @@ Full detail in `DESIGN.md`.
 
 ## Scooter design (summary)
 
-One unique companion dog, summoned by **Scooter's Collar** (`gremlins:scooters_collar`),
+One unique companion dog, summoned by **Scooter's Collar** (`gremlins:red_collar`),
 which only ops can hand out: `/gremlins gift [player]`; `/gremlins gift reset` forgets
 the recorded dog (recovery). His death also clears the record.
 
@@ -222,25 +222,34 @@ the recorded dog (recovery). His death also clears the record.
   `/gremlins` module list (a test enforces it), `fabric.mod.json` `name` and
   `description` do not mention him (the launcher shows them), the collar is in no
   creative tab, and there are no recipes, advancements, toasts or join messages for
-  him. Nothing naming him is logged at INFO or above (debug only). Textures, lang,
-  sounds and code are fine. Known op-only leaks, accepted: an operator's tab
-  completion lists the item `gremlins:scooters_collar` under `/give`, `/clear` and `/item`, and the sound events
-  `gremlins:entity.scooter.bark`/`.growl` under `/playsound`; and giving the collar
+  him. Nothing about him is logged at startup at all. Known op-only leaks, accepted:
+  giving the collar
   from the server console prints the INFO feedback line "Gave Scooter's Collar to
   <player>" to the console. The give subcommand itself is named neutrally
   (`/gremlins gift`), its feedback never broadcasts to other ops, and the collar is in
   `#c:hidden_from_recipe_viewers` so recipe viewers (JEI/REI/EMI) skip it.
-- **He is a vanilla `Wolf`**, marked by the `gremlins:scooter` data attachment
+- **Neutral IDs.** Nothing registered, synced or saved has "scooter" in its ID, because
+  a client missing the mod lists missing registry IDs on Fabric's disconnect screen and
+  command completion lists item and sound IDs: item `gremlins:red_collar` (display name
+  "Scooter's Collar"), sounds `gremlins:entity.wolf.yap` / `gremlins:entity.wolf.grumble`
+  (`sounds/entity/wolf_extra/`), wolf variant `gremlins:wheaten`, attachments
+  `gremlins:pet_state` / `gremlins:command_cooldown`, entity tag `#gremlins:chased_by_pet`,
+  saved data `data/gremlins/pet_record.dat`. `registeredIdsNeverNameHim` enforces it.
+  What still says "scooter" in the jar: Java class/package names, the wolf texture file
+  names (referenced from the `wheaten` variant's asset paths, which are synced to
+  clients but never shown) and the lang value "Scooter's Collar", none of which a
+  player sees before the collar exists.
+- **He is a vanilla `Wolf`**, marked by the `gremlins:pet_state` data attachment
   (`ScooterState`: trick + start game time; persistent, synced to all clients). Every
   behaviour checks the marker, so other wolves are untouched. He has the **puppy
   body**: `setBaby(true)` plus vanilla's age lock, which `AgeableMobMixin` makes
   permanent for him (no dandelion toggle, no unlock, no `setAge` to adult). Fresh
   Animations does not replace the baby wolf model, so he always renders with vanilla's
   `BabyWolfModel`.
-- **One per world:** `ScooterRecord` (overworld saved data, `data/gremlins/scooter.dat`)
+- **One per world:** `ScooterRecord` (overworld saved data, `data/gremlins/pet_record.dat`)
   holds his UUID once summoned; a second collar shows "Scooter is already here" on the
   action bar and is kept; give is refused.
-- **Look:** wolf variant `gremlins:scooter` with an empty `spawn_conditions` (never
+- **Look:** wolf variant `gremlins:wheaten` with an empty `spawn_conditions` (never
   spawns naturally); he wears the baby textures
   `textures/entity/wolf/scooter{,_tame,_angry}_baby.png` (32x32, `BabyWolfModel`
   layout); the adult 64x32 ones are kept but unused. The `cute` sound set, red collar,
@@ -255,11 +264,20 @@ the recorded dog (recovery). His death also clears the record.
   (damage that bypasses invulnerability) can kill him. **Cannot breed** (`AnimalMixin`
   blocks love mode, `WolfMixin` blocks `canMate` both ways and returns no offspring
   from `getBreedOffspring`, which also covers a wolf spawn egg used on him).
+- **Leash and void.** Only his owner can leash him (`WolfMixin` overrides
+  `canHaveALeashAttachedTo`; moving a lead the owner holds onto a fence or mob still
+  works), so nobody else can drag him off. Falling out of the world (damage that
+  bypasses invulnerability) never kills him: `LivingEntityMixin` rescues him to his
+  owner if they are online in the same dimension, else to the spawn point, unhurt.
+  `/kill` still kills him and clears the record.
+- **Tricks keep a sit.** A flop or roll from sitting leaves the sit order in place, so
+  he is still sitting afterwards; from lying down he gets up. `ScooterTrickGoal` holds
+  only move and look, never jump, so vanilla's float goal keeps him up in water.
 - **Creative players are trusted.** A creative player could craft a spawn egg whose
-  entity data carries the `gremlins:scooter` attachment and clone him; nothing stops
+  entity data carries the `gremlins:pet_state` attachment and clone him; nothing stops
   that, by design.
-- **Sounds:** `gremlins:entity.scooter.bark` (his own recordings,
-  `sounds/entity/scooter/bark1-3.ogg`) and `gremlins:entity.scooter.growl` (a CC0
+- **Sounds:** `gremlins:entity.wolf.yap` (his own barks,
+  `sounds/entity/wolf_extra/yap1-3.ogg`) and `gremlins:entity.wolf.grumble` (a CC0
   recording credited in README); both play throughout a chase. Subtitles reuse
   vanilla's wolf keys, so no subtitle names him.
 - **Chat tricks** (`ScooterTricks`, `ServerMessageEvents.CHAT_MESSAGE`, which already
@@ -274,7 +292,7 @@ the recorded dog (recovery). His death also clears the record.
   mixins on `WolfRenderer#extractRenderState` and `LivingEntityRenderer#setupRotations`)
   so they stack on top of EMF animations. **All pose numbers live in
   `ScooterPoseSpec`**; change them there.
-- **Chases rabbits obsessively** (`ScooterChaseGoal`, tag `#gremlins:scooter_chases`,
+- **Chases rabbits obsessively** (`ScooterChaseGoal`, tag `#gremlins:chased_by_pet`,
   rabbits only; 26.3 has no squirrel): sprints, then darts and hops round it, barking
   with growls mixed in, no time limit while it is within 16 blocks and his owner within
   24; 3 s rest after losing it. `canUse` is throttled like vanilla target goals; tests
