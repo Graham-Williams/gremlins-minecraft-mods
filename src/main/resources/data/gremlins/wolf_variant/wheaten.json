@@ -1,0 +1,13 @@
+{
+  "assets": {
+    "angry": "gremlins:entity/wolf/wheaten_angry",
+    "tame": "gremlins:entity/wolf/wheaten_tame",
+    "wild": "gremlins:entity/wolf/wheaten"
+  },
+  "baby_assets": {
+    "angry": "gremlins:entity/wolf/wheaten_angry_baby",
+    "tame": "gremlins:entity/wolf/wheaten_tame_baby",
+    "wild": "gremlins:entity/wolf/wheaten_baby"
+  },
+  "spawn_conditions": []
+}

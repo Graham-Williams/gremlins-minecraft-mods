@@ -506,6 +506,10 @@ public class GremlinsGameTests {
                 output.get(0),
                 "Gremlins v" + expectedVersion + " \u2014 modules: Wither Wings",
                 "/gremlins output");
+        // The companion-dog module must not be revealed by /gremlins (no in-game reveal).
+        helper.assertFalse(
+                output.get(0).toLowerCase(java.util.Locale.ROOT).contains("scooter"),
+                "/gremlins output names the companion module: " + output.get(0));
         helper.succeed();
     }
 

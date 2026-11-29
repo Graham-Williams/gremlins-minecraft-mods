@@ -1,0 +1,16 @@
+{
+  "entity.wolf.yap": {
+    "sounds": [
+      "gremlins:entity/wolf_extra/yap1",
+      "gremlins:entity/wolf_extra/yap2",
+      "gremlins:entity/wolf_extra/yap3"
+    ],
+    "subtitle": "subtitles.entity.wolf.bark"
+  },
+  "entity.wolf.grumble": {
+    "sounds": [
+      "gremlins:entity/wolf_extra/grumble"
+    ],
+    "subtitle": "subtitles.entity.wolf.growl"
+  }
+}

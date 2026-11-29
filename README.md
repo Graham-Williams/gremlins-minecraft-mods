@@ -38,6 +38,36 @@ Gliding, firework boosting, and durability drain are all **native** vanilla beha
 of the `minecraft:glider` component — no custom logic. It is a one-way transform (no
 recipe splits it back apart).
 
+### Scooter (shipped)
+
+A one-of-a-kind companion dog: a small, scruffy wheaten terrier with long, shaggy hair.
+Underneath he is a vanilla wolf puppy that never grows up.
+
+- **Scooter's Collar** summons him. It has no recipe: an operator gives it with
+  `/gremlins gift [player]`. Use it and he appears at your feet, tamed to
+  you, sitting. There is only ever **one** Scooter per world: further collars just say
+  "Scooter is already here". If he dies (only `/kill` can do that) a new collar works again;
+  `/gremlins gift reset` (operators) forgets him by hand.
+- He is a small puppy and stays that way (golden dandelions don't affect him),
+  **invulnerable** (even to creative players), can't breed, wears a red collar, and
+  otherwise behaves like a tamed wolf (follows you, sits when you right-click him).
+  Only his owner can put him on a lead, and if he falls out of the world he is brought
+  back to his owner (or the world spawn, even from the End or the Nether) unhurt; only
+  `/kill` can kill him. A trick
+  done while he sits leaves him sitting afterwards.
+- **Tricks:** any player (not spectators) within 16 blocks can say, anywhere in a chat
+  message, at most once every 2 seconds:
+  "bang bang" (while looking at him: he flops over belly-up, then rolls back up),
+  "roll over", "lie down" (until another trick or your right-click), "speak" (he
+  barks). Sitting and standing are your right-click, as for any tamed wolf.
+- He **chases rabbits like he can't stop** when you're nearby: he sprints after one,
+  darts and hops round it, barking and growling like crazy, for as long as it stays in
+  sight. He never hurts it, and **he never attacks anything**: he won't fight for you,
+  join your fights or bite back.
+
+He is deliberately invisible in game until the collar is handed over: `/gremlins`
+doesn't list him and nothing mentions him at startup.
+
 See `DESIGN.md` for the full design and future modules (a Warden-gated safe-zone mod;
 a shared/team Ender Chest).
 
@@ -48,7 +78,7 @@ impact**. Run `/gremlins` and it replies (to you only) with the mod's name, its 
 and the loaded feature modules:
 
 ```
-Gremlins v0.4.0 — modules: Wither Wings
+Gremlins v0.5.0 — modules: Wither Wings
 ```
 
 Seeing that in chat proves three things at once: the jar is actually loaded **on the
@@ -62,7 +92,8 @@ messaging works. Notes:
 - Works from the **server console** too, not just from a player.
 
 Registered in `com.grahamwilliams.gremlins.command.GremlinsCommand`. When you add a new
-feature module, add its display name to the `MODULES` list there (a one-line change).
+feature module, add its display name to the `MODULES` list there (a one-line change),
+unless it must stay hidden in game, as Scooter does.
 
 ## Build
 
@@ -83,12 +114,19 @@ The mod jar is produced at `build/libs/gremlins-<version>.jar` (ignore the
 on the target Minecraft version and checks the items, both recipes, the Wither's Crown
 drop rules, the `/gremlins` command, that the winged icon's definition still matches
 vanilla's armour-trim materials, and that the worn model's equipment asset has the
-chestplate and wings layers with vanilla's netherite trim darkening. A failing test
+chestplate and wings layers with vanilla's netherite trim darkening. It also covers
+the Scooter module: the collar and its one-per-world rule, his look, size,
+invulnerability and no-breeding rule, every chat trick, the chase, and that he never
+attacks anything. A failing test
 fails the build. To run only the tests:
 
 ```bash
 ./gradlew runGameTest
 ```
+
+To look at Scooter's trick poses, `./gradlew runClientGameTest` opens a game window,
+renders each pose and saves screenshots to `build/scooter-screenshots/` (not part of
+`./gradlew build`).
 
 The tests live in `src/gametest/` and are not included in the mod jar.
 
@@ -114,3 +152,9 @@ the profile from the Modrinth app.
 ## License
 
 MIT — see `LICENSE`.
+
+### Sound credits
+
+- Scooter's growl (`assets/gremlins/sounds/entity/wolf_extra/grumble.ogg`) is cut from
+  "Small dog barking and growling" by michorvath, https://freesound.org/s/388245/,
+  released under CC0.
