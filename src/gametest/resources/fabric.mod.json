@@ -12,7 +12,8 @@
       "com.grahamwilliams.gremlins.test.ScooterGameTests"
     ],
     "fabric-client-gametest": [
-      "com.grahamwilliams.gremlins.test.client.ScooterClientGameTest"
+      "com.grahamwilliams.gremlins.test.client.ScooterClientGameTest",
+      "com.grahamwilliams.gremlins.test.client.ScooterChatClientGameTest"
     ]
   },
   "depends": {

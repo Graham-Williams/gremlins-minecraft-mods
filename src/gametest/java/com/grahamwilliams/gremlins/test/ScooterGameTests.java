@@ -612,6 +612,52 @@ public class ScooterGameTests {
         });
     }
 
+    /**
+     * A cooldown stamp from a later tick than now (another, longer-running server in the
+     * same game session) must not block him. Regression for commands being ignored after
+     * opening a second singleplayer world.
+     */
+    @GameTest(padding = PADDING)
+    public void staleCooldownFromAnotherServerDoesNotBlock(GameTestHelper helper) {
+        ServerPlayer owner = (ServerPlayer) helper.makeMockServerPlayer(GameType.SURVIVAL);
+        Wolf scooter = makeScooter(helper, owner, new Vec3(2.5, 1.0, 2.5));
+        ServerPlayer speaker = speakerLookingAt(helper, scooter, new Vec3(5.5, 1.0, 2.5));
+        int now = helper.getLevel().getServer().getTickCount();
+        speaker.setAttached(Scooter.LAST_COMMAND_TICK, now + 5000);
+        ScooterTricks.onChat(speaker, "roll over");
+        assertTrick(helper, scooter, Trick.ROLL_OVER, "roll over with a stamp from a later tick");
+        helper.assertValueEqual(speaker.getAttached(Scooter.LAST_COMMAND_TICK), now, "cooldown stamp after the command");
+        helper.succeed();
+    }
+
+    /** Every trick works mid-chase: sit and lie down end it, flop and roll play at once. */
+    @GameTest(padding = PADDING)
+    public void everyTrickWorksMidChase(GameTestHelper helper) {
+        ServerPlayer owner = helper.makeMockServerPlayerInLevel();
+        try {
+            floor(helper);
+            placeOwner(helper, owner, new Vec3(1.5, 1.0, 1.5));
+            Wolf scooter = makeScooter(helper, owner, new Vec3(1.5, 1.0, 4.5));
+            helper.spawnWithNoFreeWill(EntityTypes.RABBIT, new Vec3(6.5, 1.0, 4.5));
+            for (var command : List.of(ScooterTricks.Command.SIT, ScooterTricks.Command.LIE_DOWN,
+                    ScooterTricks.Command.ROLL_OVER, ScooterTricks.Command.BANG_BANG)) {
+                reset(scooter, false);
+                ScooterChaseGoal chase = new ScooterChaseGoal(scooter);
+                helper.assertTrue(chase.canStart(), "control: no chase before " + command);
+                chase.start();
+                ScooterTricks.perform(scooter, command);
+                helper.assertFalse(chase.canContinueToUse(), "the chase went on after " + command);
+                chase.stop();
+            }
+            reset(scooter, false);
+            ScooterTricks.perform(scooter, ScooterTricks.Command.BANG_BANG);
+            assertTrick(helper, scooter, Trick.BANG_BANG, "bang bang mid-chase");
+        } finally {
+            helper.getLevel().getServer().getPlayerList().remove(owner);
+        }
+        helper.succeed();
+    }
+
     @GameTest(padding = PADDING)
     public void plainWolfIgnoresChat(GameTestHelper helper) {
         ServerPlayer owner = (ServerPlayer) helper.makeMockServerPlayer(GameType.SURVIVAL);
@@ -619,7 +665,7 @@ public class ScooterGameTests {
         wolf.setOrderedToSit(false);
         ServerPlayer speaker = speakerLookingAt(helper, wolf, new Vec3(5.5, 1.0, 2.5));
         for (String phrase : List.of("bang bang", "roll over", "lie down", "sit", "speak")) {
-            ScooterTricks.clearCooldown(speaker.getUUID());
+            ScooterTricks.clearCooldown(speaker);
             ScooterTricks.onChat(speaker, phrase);
         }
         helper.assertFalse(wolf.isOrderedToSit(), "a plain wolf obeyed 'sit' or 'lie down'");
@@ -1161,7 +1207,7 @@ public class ScooterGameTests {
 
     /** Says a message with the speaker's cooldown cleared first, so a test can issue several. */
     private static void say(Wolf scooter, ServerPlayer speaker, String message) {
-        ScooterTricks.clearCooldown(speaker.getUUID());
+        ScooterTricks.clearCooldown(speaker);
         ScooterTricks.onChat(speaker, message);
     }
 
