@@ -54,7 +54,7 @@ public record ScooterState(Trick trick, long startTick) {
         BANG_BANG("bang_bang", ScooterPoseSpec.ticks(ScooterPoseSpec.BANG_TOTAL_SECONDS), true),
         /** One full roll about the body's long axis. */
         ROLL_OVER("roll_over", ScooterPoseSpec.ticks(ScooterPoseSpec.ROLL_TOTAL_SECONDS), true),
-        /** Lies flat until told "up"/"come"/"sit", given another trick, or his owner taps him. */
+        /** Lies flat until another trick or his owner's right-click. */
         LIE_DOWN("lie_down", 0, false),
         /** Rising after lying down. */
         GET_UP("get_up", ScooterPoseSpec.ticks(ScooterPoseSpec.LIE_RISE_SECONDS), false),

@@ -32,19 +32,18 @@ public final class ScooterTricks {
 
     /** What a matched phrase does. */
     public enum Command {
-        BANG_BANG, ROLL_OVER, LIE_DOWN, SIT, UP, SPEAK
+        BANG_BANG, ROLL_OVER, LIE_DOWN, SPEAK
     }
 
     private record Phrase(Pattern pattern, Command command, BiPredicate<ServerPlayer, Wolf> condition) {
     }
 
-    // Word boundaries keep "up" out of "cup" and "sit" out of "visit".
+    // Word boundaries keep "speak" out of "unspeakable". Sitting and standing are not
+    // chat commands: only the owner's right-click (vanilla) sits or stands him.
     private static final List<Phrase> PHRASES = List.of(
             phrase("\\bbang[\\s,!.]*bang\\b", Command.BANG_BANG, ScooterTricks::isLookingAt),
             phrase("\\broll\\s+over\\b", Command.ROLL_OVER, null),
             phrase("\\blie\\s+down\\b", Command.LIE_DOWN, null),
-            phrase("\\b(sit|stay)\\b", Command.SIT, null),
-            phrase("\\b(up|come)\\b", Command.UP, null),
             phrase("\\bspeak\\b", Command.SPEAK, null));
 
     private static Phrase phrase(String regex, Command command, BiPredicate<ServerPlayer, Wolf> condition) {
@@ -115,14 +114,6 @@ public final class ScooterTricks {
                     Scooter.setState(wolf, new ScooterState(Trick.LIE_DOWN, now));
                 }
             }
-            case SIT -> {
-                orderSit(wolf, true);
-                Scooter.setState(wolf, lying ? new ScooterState(Trick.GET_UP, now) : ScooterState.IDLE);
-            }
-            case UP -> {
-                orderSit(wolf, false);
-                Scooter.setState(wolf, lying ? new ScooterState(Trick.GET_UP, now) : ScooterState.IDLE);
-            }
             case SPEAK -> {
                 bark(wolf);
                 if (!lying) { // barking does not get him up
@@ -165,6 +156,9 @@ public final class ScooterTricks {
         }
         long now = wolf.level().getGameTime();
         if (state.trick() == Trick.LIE_DOWN && !wolf.isOrderedToSit()) {
+            // Clear the pose too: vanilla's sit goal only clears it if it ever started,
+            // and it does not start while he is off the ground or in water.
+            wolf.setInSittingPose(false);
             Scooter.setState(wolf, new ScooterState(Trick.GET_UP, now));
         } else if (state.isFinished(now)) {
             Scooter.setState(wolf, ScooterState.IDLE);
