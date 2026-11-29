@@ -37,6 +37,7 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.item.Rarity;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.portal.TeleportTransition;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.VoxelShape;
@@ -205,6 +206,11 @@ public final class Scooter {
             // on counts as the ground, then look only a few blocks down.
             BlockPos start = BlockPos.containing(owner.getX(), owner.getY() + 0.99, owner.getZ());
             to = landingInColumn(level, start, OPEN_SKY_DIVE);
+            if (to == null) {
+                // Owner high above the ground (flying, gliding, falling, over water): the
+                // surface round them, which cannot dive into caves and is null over void.
+                to = safeLandingNear(level, owner.blockPosition());
+            }
             targetLevel = to != null ? level : null;
         }
         if (to == null) {
@@ -305,7 +311,8 @@ public final class Scooter {
             return null;
         }
         BlockState feetState = level.getBlockState(feet);
-        if (feetState.getFluidState().is(FluidTags.LAVA) || !isClear(level, feet.above())) {
+        if (feetState.getFluidState().is(FluidTags.LAVA) || feetState.is(Blocks.POWDER_SNOW)
+                || !isClear(level, feet.above())) {
             return null;
         }
         VoxelShape feetShape = feetState.getCollisionShape(level, feet);
@@ -322,9 +329,14 @@ public final class Scooter {
         return new Vec3(feet.getX() + 0.5, ground.getY() + groundShape.max(Direction.Axis.Y), feet.getZ() + 0.5);
     }
 
+    /**
+     * Nothing to bump into and nothing harmful. Powder snow reports no collision when
+     * asked without an entity, so it is rejected by name.
+     */
     private static boolean isClear(ServerLevel level, BlockPos pos) {
         BlockState state = level.getBlockState(pos);
-        return state.getCollisionShape(level, pos).isEmpty() && !state.getFluidState().is(FluidTags.LAVA);
+        return state.getCollisionShape(level, pos).isEmpty() && !state.getFluidState().is(FluidTags.LAVA)
+                && !state.is(Blocks.POWDER_SNOW);
     }
 
     /** Creates Scooter at {@code owner}'s feet, facing the way they face, and adds him to the level. */
