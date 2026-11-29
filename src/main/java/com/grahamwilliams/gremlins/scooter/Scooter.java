@@ -7,6 +7,7 @@ import net.fabricmc.fabric.api.attachment.v1.AttachmentSyncPredicate;
 import net.fabricmc.fabric.api.attachment.v1.AttachmentType;
 import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
 import net.fabricmc.fabric.api.message.v1.ServerMessageEvents;
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.Registry;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -29,6 +30,8 @@ import net.minecraft.world.entity.animal.wolf.WolfVariant;
 import net.minecraft.world.item.DyeColor;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.Rarity;
+import net.minecraft.world.level.levelgen.Heightmap;
+import net.minecraft.world.phys.Vec3;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -36,7 +39,7 @@ import org.jspecify.annotations.Nullable;
  *
  * <p>Scooter is a vanilla {@link Wolf} in the age-locked puppy (baby wolf) body,
  * invulnerable and unable to breed, wearing the
- * {@code gremlins:scooter} wolf variant. The {@link #STATE} attachment marks him; every
+ * {@code gremlins:wheaten} wolf variant. The {@link #STATE} attachment marks him; every
  * Scooter behaviour checks it, so no other wolf is affected. Scooter's Collar summons
  * him, at most once per world ({@link ScooterRecord}); chat phrases make him do tricks
  * ({@link ScooterTricks}); he chases small animals ({@link ScooterChaseGoal}).
@@ -52,20 +55,20 @@ public final class Scooter {
     public static final double SCALE = 1.1;
 
     public static final ResourceKey<WolfVariant> VARIANT =
-            ResourceKey.create(Registries.WOLF_VARIANT, Gremlins.id("scooter"));
+            ResourceKey.create(Registries.WOLF_VARIANT, Gremlins.id("wheaten"));
 
     /** The small-dog vanilla sound set. */
     public static final ResourceKey<WolfSoundVariant> SOUND_VARIANT = WolfSoundVariants.CUTE;
 
-    /** Animals he chases (cats only while untamed; checked at runtime). */
+    /** Animals he chases: rabbits ({@code #gremlins:chased_by_pet}); tamed pets are skipped at runtime. */
     public static final TagKey<EntityType<?>> CHASES =
-            TagKey.create(Registries.ENTITY_TYPE, Gremlins.id("scooter_chases"));
+            TagKey.create(Registries.ENTITY_TYPE, Gremlins.id("chased_by_pet"));
 
-    /** {@code gremlins:entity.scooter.bark}: his own barks. */
-    public static final SoundEvent BARK = registerSound("entity.scooter.bark");
+    /** {@code gremlins:entity.wolf.yap}: his own barks. */
+    public static final SoundEvent BARK = registerSound("entity.wolf.yap");
 
-    /** {@code gremlins:entity.scooter.growl}: played once as a chase starts. */
-    public static final SoundEvent GROWL = registerSound("entity.scooter.growl");
+    /** {@code gremlins:entity.wolf.grumble}: his growl, used while he chases. */
+    public static final SoundEvent GROWL = registerSound("entity.wolf.grumble");
 
     private static SoundEvent registerSound(String path) {
         return Registry.register(BuiltInRegistries.SOUND_EVENT, Gremlins.id(path),
@@ -76,7 +79,7 @@ public final class Scooter {
     public static final AttachmentType<ScooterState> STATE = AttachmentRegistry.<ScooterState>builder()
             .persistent(ScooterState.CODEC)
             .syncWith(ScooterState.STREAM_CODEC, AttachmentSyncPredicate.all())
-            .buildAndRegister(Gremlins.id("scooter"));
+            .buildAndRegister(Gremlins.id("pet_state"));
 
     /**
      * On a player: server tick count of their last chat command he obeyed (the 2 s
@@ -86,13 +89,13 @@ public final class Scooter {
      * read as "too soon" for as long as the previous world had run.)
      */
     public static final AttachmentType<Integer> LAST_COMMAND_TICK =
-            AttachmentRegistry.create(Gremlins.id("scooter_last_command"));
+            AttachmentRegistry.create(Gremlins.id("command_cooldown"));
 
-    /** {@code gremlins:scooters_collar}: summons him. */
+    /** {@code gremlins:red_collar} ("Scooter's Collar"): summons him. */
     public static final Item COLLAR = registerCollar();
 
     private static Item registerCollar() {
-        ResourceKey<Item> key = ResourceKey.create(Registries.ITEM, Gremlins.id("scooters_collar"));
+        ResourceKey<Item> key = ResourceKey.create(Registries.ITEM, Gremlins.id("red_collar"));
         Item item = new ScootersCollarItem(new Item.Properties().setId(key).stacksTo(1).rarity(Rarity.RARE));
         return Registry.register(BuiltInRegistries.ITEM, key, item);
     }
@@ -112,8 +115,6 @@ public final class Scooter {
                 }
             }
         });
-        // Debug only: nothing at INFO or above may name this module (see CLAUDE.md).
-        Gremlins.LOGGER.debug("[Gremlins] companion module initialized");
     }
 
     /** True if {@code entity} is Scooter. Works on both sides (the marker is synced). */
@@ -151,6 +152,31 @@ public final class Scooter {
                 registries.lookupOrThrow(Registries.WOLF_SOUND_VARIANT).getOrThrow(SOUND_VARIANT));
         wolf.setComponent(DataComponents.WOLF_COLLAR, DyeColor.RED);
         setState(wolf, ScooterState.IDLE);
+    }
+
+    /**
+     * Moves him out of the void to safety, unhurt: to his owner if they are online in the
+     * same dimension, else to the level's spawn point. Returns false (leaving vanilla to
+     * handle it) only if he is not on a server level.
+     */
+    public static boolean rescueFromVoid(Wolf wolf) {
+        if (!(wolf.level() instanceof ServerLevel level)) {
+            return false;
+        }
+        wolf.removeLeash();
+        wolf.setDeltaMovement(Vec3.ZERO);
+        wolf.resetFallDistance();
+        // "Online" means in the server's player list, not merely a cached entity.
+        var ownerRef = wolf.getOwnerReference();
+        ServerPlayer owner = ownerRef == null ? null : level.getServer().getPlayerList().getPlayer(ownerRef.getUUID());
+        if (owner != null && owner.level() == level && owner.isAlive()) {
+            wolf.teleportTo(owner.getX(), owner.getY(), owner.getZ());
+        } else {
+            BlockPos spawn = level.getRespawnData().pos();
+            BlockPos safe = level.getHeightmapPos(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, spawn);
+            wolf.teleportTo(safe.getX() + 0.5, safe.getY(), safe.getZ() + 0.5);
+        }
+        return true;
     }
 
     /** Creates Scooter at {@code owner}'s feet, facing the way they face, and adds him to the level. */

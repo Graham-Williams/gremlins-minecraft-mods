@@ -5,8 +5,9 @@ import net.minecraft.world.entity.ai.goal.Goal;
 import net.minecraft.world.entity.animal.wolf.Wolf;
 
 /**
- * Holds Scooter still while a flop or roll plays: takes every movement flag at top
- * priority, so following, wandering, begging and chasing all pause. Added to every wolf
+ * Holds Scooter still while a flop or roll plays: takes the move and look flags at top
+ * priority, so following, wandering, begging and chasing all pause. It leaves the jump
+ * flag free so vanilla's float goal still keeps him afloat in water. Added to every wolf
  * by the wolf mixin; inert unless the wolf is Scooter.
  */
 public class ScooterTrickGoal extends Goal {
@@ -14,7 +15,8 @@ public class ScooterTrickGoal extends Goal {
 
     public ScooterTrickGoal(Wolf wolf) {
         this.wolf = wolf;
-        this.setFlags(EnumSet.of(Goal.Flag.MOVE, Goal.Flag.LOOK, Goal.Flag.JUMP));
+        // Not JUMP: FloatGoal needs it to keep him afloat in water.
+        this.setFlags(EnumSet.of(Goal.Flag.MOVE, Goal.Flag.LOOK));
     }
 
     @Override

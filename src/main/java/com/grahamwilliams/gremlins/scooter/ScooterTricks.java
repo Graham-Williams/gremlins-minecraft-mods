@@ -105,7 +105,7 @@ public final class ScooterTricks {
         long now = wolf.level().getGameTime();
         boolean lying = Scooter.state(wolf).trick() == Trick.LIE_DOWN;
         switch (command) {
-            // Flop and roll clear sitting and lying, and play in the standing pose.
+            // Flop and roll end lying (not sitting) and are drawn in the standing pose.
             case BANG_BANG -> startTimed(wolf, Trick.BANG_BANG, now);
             case ROLL_OVER -> startTimed(wolf, Trick.ROLL_OVER, now);
             case LIE_DOWN -> {
@@ -123,8 +123,18 @@ public final class ScooterTricks {
         }
     }
 
+    /**
+     * Starts a flop or roll. Lying down ends (he gets up afterwards); a sit order is kept,
+     * so he is still sitting when it is over. The trick goal holds movement meanwhile and
+     * the renderer draws the trick, not the sit.
+     */
     private static void startTimed(Wolf wolf, Trick trick, long now) {
-        orderSit(wolf, false);
+        if (Scooter.state(wolf).trick() == Trick.LIE_DOWN) {
+            orderSit(wolf, false);
+        } else {
+            wolf.getNavigation().stop();
+            wolf.setTarget(null);
+        }
         Scooter.setState(wolf, new ScooterState(trick, now));
     }
 

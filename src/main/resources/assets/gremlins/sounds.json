@@ -1,15 +1,15 @@
 {
-  "entity.scooter.bark": {
+  "entity.wolf.yap": {
     "sounds": [
-      "gremlins:entity/scooter/bark1",
-      "gremlins:entity/scooter/bark2",
-      "gremlins:entity/scooter/bark3"
+      "gremlins:entity/wolf_extra/yap1",
+      "gremlins:entity/wolf_extra/yap2",
+      "gremlins:entity/wolf_extra/yap3"
     ],
     "subtitle": "subtitles.entity.wolf.bark"
   },
-  "entity.scooter.growl": {
+  "entity.wolf.grumble": {
     "sounds": [
-      "gremlins:entity/scooter/growl"
+      "gremlins:entity/wolf_extra/grumble"
     ],
     "subtitle": "subtitles.entity.wolf.growl"
   }

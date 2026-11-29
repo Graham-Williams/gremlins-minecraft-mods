@@ -29,8 +29,9 @@ public class ScootersCollarItem extends Item {
     @Override
     public InteractionResult use(Level level, Player player, InteractionHand hand) {
         if (!(player instanceof ServerPlayer serverPlayer)) {
-            // Client: the server decides; just show the use.
-            return InteractionResult.SUCCESS;
+            // Client: the server decides. CONSUME does not swing the hand; on success the
+            // server's SUCCESS_SERVER swings it, so a refused collar shows no swing.
+            return InteractionResult.CONSUME;
         }
         return summon(serverPlayer, player.getItemInHand(hand),
                 EntityTypes.WOLF.create(serverPlayer.level(), EntitySpawnReason.MOB_SUMMONED));

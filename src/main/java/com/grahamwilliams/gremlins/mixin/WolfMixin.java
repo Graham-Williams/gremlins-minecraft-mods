@@ -6,6 +6,7 @@ import com.grahamwilliams.gremlins.scooter.ScooterTrickGoal;
 import com.grahamwilliams.gremlins.scooter.ScooterTricks;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.AgeableMob;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityReference;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
@@ -68,6 +69,25 @@ public abstract class WolfMixin extends TamableAnimal {
         if (Scooter.isScooter(this) || Scooter.isScooter(partner)) {
             cir.setReturnValue(null);
         }
+    }
+
+    /**
+     * Only his owner may leash him: a lead in anyone else's hand does nothing, so nobody
+     * can drag him off (or into the void). Moving a lead his owner holds onto a fence
+     * knot or another mob is still allowed.
+     */
+    @Override
+    public boolean canHaveALeashAttachedTo(Entity entity) {
+        if (Scooter.isScooter(this)) {
+            EntityReference<LivingEntity> owner = this.getOwnerReference();
+            boolean isOwner = owner != null && owner.getUUID().equals(entity.getUUID());
+            boolean ownerIsHolding = owner != null && this.getLeashHolder() != null
+                    && owner.getUUID().equals(this.getLeashHolder().getUUID());
+            if (!isOwner && !ownerIsHolding) {
+                return false;
+            }
+        }
+        return super.canHaveALeashAttachedTo(entity);
     }
 
     /** Scooter never mates, with either wolf as the one asking. */

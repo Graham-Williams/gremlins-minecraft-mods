@@ -7,6 +7,7 @@
     "AgeableMobMixin",
     "AnimalMixin",
     "EntityMixin",
+    "LivingEntityMixin",
     "MobMixin",
     "WolfMixin"
   ],

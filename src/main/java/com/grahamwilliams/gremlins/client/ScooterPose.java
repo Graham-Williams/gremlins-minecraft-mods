@@ -19,10 +19,10 @@ import net.fabricmc.fabric.api.client.rendering.v1.RenderStateDataKey;
 public record ScooterPose(Trick trick, float elapsed) {
     public static final ScooterPose NONE = new ScooterPose(Trick.NONE, 0.0F);
 
-    public static final RenderStateDataKey<ScooterPose> KEY = RenderStateDataKey.create(() -> "gremlins:scooter_pose");
+    public static final RenderStateDataKey<ScooterPose> KEY = RenderStateDataKey.create(() -> "gremlins:pet_pose");
 
     /** Whether the wolf being drawn is Scooter (set for every wolf, so a reused state is never stale). */
-    public static final RenderStateDataKey<Boolean> IS_SCOOTER = RenderStateDataKey.create(() -> "gremlins:is_scooter");
+    public static final RenderStateDataKey<Boolean> IS_SCOOTER = RenderStateDataKey.create(() -> "gremlins:is_pet");
 
     private static final float PX = 1.0F / 16.0F;
 

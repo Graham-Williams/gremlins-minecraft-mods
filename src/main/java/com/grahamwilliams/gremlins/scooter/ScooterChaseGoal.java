@@ -11,7 +11,7 @@ import net.minecraft.world.entity.animal.wolf.Wolf;
 import org.jspecify.annotations.Nullable;
 
 /**
- * Scooter chases rabbits ({@code #gremlins:scooter_chases}, minus tamed pets) as if he
+ * Scooter chases rabbits ({@code #gremlins:chased_by_pet}, minus tamed pets) as if he
  * can't stop. Whenever he is free and sees one within {@link #SPOT_RANGE}, he growls,
  * sprints after it, and once he has caught up he keeps darting round it and hopping
  * instead of stopping, barking all the while with a growl mixed in now and then. There
