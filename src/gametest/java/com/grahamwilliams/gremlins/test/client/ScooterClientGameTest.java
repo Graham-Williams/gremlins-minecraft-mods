@@ -18,6 +18,8 @@ import net.minecraft.client.renderer.entity.LivingEntityRenderer;
 import net.minecraft.client.renderer.entity.WolfRenderer;
 import net.minecraft.client.renderer.entity.state.WolfRenderState;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityTypes;
@@ -67,6 +69,14 @@ public class ScooterClientGameTest implements FabricClientGameTest {
 
             try {
                 checkHairLayer(context, world, id);
+                // The collar's client-side use must not swing the hand on its own: the
+                // server swings it on success, so a refused collar shows no swing.
+                context.runOnClient(minecraft -> {
+                    var result = Scooter.COLLAR.use(minecraft.level, minecraft.player, InteractionHand.MAIN_HAND);
+                    check(result instanceof InteractionResult.Success success
+                                    && success.swingSource() == InteractionResult.SwingSource.NONE,
+                            "the collar's client-side use swings the hand: " + result);
+                });
             } catch (ReflectiveOperationException e) {
                 throw new AssertionError("cannot read the wolf renderer's layers", e);
             }

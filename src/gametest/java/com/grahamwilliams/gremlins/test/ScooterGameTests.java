@@ -45,6 +45,7 @@ import java.util.List;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.commands.CommandSource;
 import net.minecraft.commands.CommandSourceStack;
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.gametest.framework.GameTestHelper;
@@ -227,7 +228,7 @@ public class ScooterGameTests {
         WolfVariant variant = helper.getLevel().registryAccess()
                 .lookupOrThrow(Registries.WOLF_VARIANT).getValueOrThrow(Scooter.VARIANT);
         helper.assertTrue(variant.spawnConditions().selectors().isEmpty(),
-                "gremlins:scooter has spawn conditions: " + variant.spawnConditions().selectors());
+                "gremlins:wheaten has spawn conditions: " + variant.spawnConditions().selectors());
         helper.succeed();
     }
 
@@ -463,11 +464,11 @@ public class ScooterGameTests {
         Wolf scooter = makeScooter(helper, owner, new Vec3(2.5, 1.0, 2.5));
         ServerPlayer speaker = speakerLookingAt(helper, scooter, new Vec3(6.5, 1.0, 2.5));
 
-        // Flop and roll clear sitting; roll over is listed before lie down.
-        reset(scooter, true);
+        // Roll over is listed before lie down. (From sitting he stays ordered to sit.)
+        reset(scooter, false);
         say(scooter, speaker, "lie down, then roll over");
         assertTrick(helper, scooter, Trick.ROLL_OVER, "roll over listed before lie down");
-        helper.assertFalse(scooter.isOrderedToSit(), "roll over left him sitting");
+        helper.assertFalse(scooter.isOrderedToSit(), "roll over sat him down");
 
         // Mid-roll: other commands are ignored...
         for (String ignored : List.of("lie down", "speak")) {
@@ -742,7 +743,7 @@ public class ScooterGameTests {
         // Only rabbits: 26.3 has no squirrel.
         List<EntityType<?>> tagged = new ArrayList<>();
         BuiltInRegistries.ENTITY_TYPE.getTagOrEmpty(Scooter.CHASES).forEach(holder -> tagged.add(holder.value()));
-        helper.assertValueEqual(tagged, List.of(EntityTypes.RABBIT), "#gremlins:scooter_chases");
+        helper.assertValueEqual(tagged, List.of(EntityTypes.RABBIT), "#gremlins:chased_by_pet");
         helper.succeed();
     }
 
@@ -968,12 +969,12 @@ public class ScooterGameTests {
         JsonObject sounds = JsonParser.parseString(new String(readResource(helper, "assets/gremlins/sounds.json"),
                 StandardCharsets.UTF_8)).getAsJsonObject();
         Map<String, List<String>> expected = Map.of(
-                "entity.scooter.bark", List.of("gremlins:entity/scooter/bark1", "gremlins:entity/scooter/bark2",
-                        "gremlins:entity/scooter/bark3"),
-                "entity.scooter.growl", List.of("gremlins:entity/scooter/growl"));
+                "entity.wolf.yap", List.of("gremlins:entity/wolf_extra/yap1", "gremlins:entity/wolf_extra/yap2",
+                        "gremlins:entity/wolf_extra/yap3"),
+                "entity.wolf.grumble", List.of("gremlins:entity/wolf_extra/grumble"));
         Map<String, String> subtitles = Map.of(
-                "entity.scooter.bark", "subtitles.entity.wolf.bark",
-                "entity.scooter.growl", "subtitles.entity.wolf.growl");
+                "entity.wolf.yap", "subtitles.entity.wolf.bark",
+                "entity.wolf.grumble", "subtitles.entity.wolf.growl");
         helper.assertValueEqual(sounds.keySet(), expected.keySet(), "sound events in sounds.json");
         for (var entry : expected.entrySet()) {
             JsonObject event = sounds.getAsJsonObject(entry.getKey());
@@ -993,6 +994,133 @@ public class ScooterGameTests {
                     "gremlins:" + entry.getKey() + " is not registered");
         }
         helper.succeed();
+    }
+
+    // ------------------------------------------------------------- secrecy
+
+    /**
+     * No ID the module registers, syncs or saves names him: a client missing the mod
+     * lists registry IDs on its disconnect screen, and command completion lists item and
+     * sound IDs.
+     */
+    @GameTest
+    public void registeredIdsNeverNameHim(GameTestHelper helper) {
+        List<String> ids = new ArrayList<>();
+        BuiltInRegistries.ITEM.keySet().stream().filter(id -> id.getNamespace().equals(Gremlins.MOD_ID))
+                .forEach(id -> ids.add("item " + id));
+        BuiltInRegistries.SOUND_EVENT.keySet().stream().filter(id -> id.getNamespace().equals(Gremlins.MOD_ID))
+                .forEach(id -> ids.add("sound " + id));
+        helper.getLevel().registryAccess().lookupOrThrow(Registries.WOLF_VARIANT).keySet().stream()
+                .filter(id -> id.getNamespace().equals(Gremlins.MOD_ID)).forEach(id -> ids.add("wolf variant " + id));
+        BuiltInRegistries.ENTITY_TYPE.getTags()
+                .filter(tag -> tag.key().location().getNamespace().equals(Gremlins.MOD_ID))
+                .forEach(tag -> ids.add("entity tag " + tag.key().location()));
+        ids.add("attachment " + Scooter.STATE.identifier());
+        ids.add("attachment " + Scooter.LAST_COMMAND_TICK.identifier());
+        ids.add("saved data " + ScooterRecord.TYPE.id());
+        helper.assertTrue(ids.stream().anyMatch(id -> id.startsWith("item ")), "control: no gremlins items found");
+        helper.assertTrue(ids.stream().anyMatch(id -> id.startsWith("wolf variant ")), "control: no gremlins wolf variant found");
+        List<String> naming = ids.stream().filter(id -> id.toLowerCase(java.util.Locale.ROOT).contains("scooter")).toList();
+        helper.assertTrue(naming.isEmpty(), "IDs that name him: " + naming);
+        helper.succeed();
+    }
+
+    // --------------------------------------------------- leash, void, sitting
+
+    /** Only his owner can leash him; a stranger's lead does nothing and is kept. */
+    @GameTest(padding = PADDING)
+    public void onlyHisOwnerCanLeashHim(GameTestHelper helper) {
+        ServerPlayer owner = (ServerPlayer) helper.makeMockServerPlayer(GameType.SURVIVAL);
+        ServerPlayer stranger = (ServerPlayer) helper.makeMockServerPlayer(GameType.SURVIVAL);
+        Wolf scooter = makeScooter(helper, owner, new Vec3(2.5, 1.0, 2.5));
+        for (ServerPlayer player : List.of(owner, stranger)) {
+            Vec3 at = helper.absoluteVec(new Vec3(4.0, 1.0, 2.5));
+            player.snapTo(at.x, at.y, at.z, 90.0F, 0.0F);
+        }
+        stranger.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.LEAD));
+        scooter.interact(stranger, InteractionHand.MAIN_HAND, scooter.position());
+        helper.assertFalse(scooter.isLeashed(), "a stranger leashed him");
+        helper.assertValueEqual(stranger.getMainHandItem().getCount(), 1, "the stranger's leads after trying");
+        owner.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.LEAD));
+        scooter.interact(owner, InteractionHand.MAIN_HAND, scooter.position());
+        helper.assertTrue(scooter.isLeashed() && scooter.getLeashHolder() == owner, "his owner could not leash him");
+        helper.succeed();
+    }
+
+    /** Below the world he is moved to his owner, or to the spawn point if his owner is away, unhurt. */
+    @GameTest(padding = PADDING)
+    public void belowTheWorldHeIsRescued(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        floor(helper);
+        ServerPlayer owner = helper.makeMockServerPlayerInLevel();
+        try {
+            placeOwner(helper, owner, new Vec3(1.5, 1.0, 1.5));
+            Wolf scooter = makeScooter(helper, owner, new Vec3(4.5, 1.0, 4.5));
+            float full = scooter.getHealth();
+            scooter.teleportTo(scooter.getX(), level.getMinY() - 70.0, scooter.getZ());
+            scooter.checkBelowWorld();
+            helper.assertTrue(scooter.isAlive(), "he died below the world");
+            helper.assertValueEqual(scooter.getHealth(), full, "his health after falling out of the world");
+            helper.assertTrue(scooter.position().distanceTo(owner.position()) < 2.0,
+                    "he was not brought to his owner (" + scooter.position() + " vs " + owner.position() + ")");
+
+            ServerPlayer away = (ServerPlayer) helper.makeMockServerPlayer(GameType.SURVIVAL); // not in the player list: offline
+            Wolf stray = makeScooter(helper, away, new Vec3(6.5, 1.0, 6.5));
+            stray.teleportTo(stray.getX(), level.getMinY() - 70.0, stray.getZ());
+            stray.checkBelowWorld();
+            helper.assertTrue(stray.isAlive() && stray.getHealth() == full, "with his owner away he was hurt below the world");
+            BlockPos spawn = level.getRespawnData().pos();
+            helper.assertTrue(stray.getY() >= level.getMinY() && Math.abs(stray.getX() - (spawn.getX() + 0.5)) < 2.0
+                            && Math.abs(stray.getZ() - (spawn.getZ() + 0.5)) < 2.0,
+                    "with his owner away he was not moved to the spawn point (" + stray.position() + " vs " + spawn + ")");
+            stray.discard();
+        } finally {
+            level.getServer().getPlayerList().remove(owner);
+        }
+        helper.succeed();
+    }
+
+    /** A flop or roll while he sits leaves him sitting afterwards. */
+    @GameTest(padding = PADDING, maxTicks = 120)
+    public void aTrickDoesNotUndoSitting(GameTestHelper helper) {
+        floor(helper);
+        ServerPlayer owner = (ServerPlayer) helper.makeMockServerPlayer(GameType.SURVIVAL);
+        Wolf scooter = makeScooter(helper, owner, new Vec3(2.5, 1.0, 2.5));
+        ServerPlayer stranger = speakerLookingAt(helper, scooter, new Vec3(6.5, 1.0, 2.5));
+        reset(scooter, true);
+        say(scooter, stranger, "roll over");
+        assertTrick(helper, scooter, Trick.ROLL_OVER, "roll over while sitting");
+        helper.runAfterDelay(Trick.ROLL_OVER.durationTicks + 5, () -> {
+            assertTrick(helper, scooter, Trick.NONE, "after the roll");
+            helper.assertTrue(scooter.isOrderedToSit(), "the roll undid his sit order");
+            helper.assertTrue(scooter.isInSittingPose(), "he is not sitting after the roll");
+            helper.succeed();
+        });
+    }
+
+    /** During a trick in water he still keeps himself afloat (the trick must not block swimming). */
+    @GameTest(padding = PADDING, maxTicks = 80)
+    public void staysAfloatDuringATrickInWater(GameTestHelper helper) {
+        floor(helper);
+        for (int x = 0; x < 6; x++) {
+            for (int z = 0; z < 6; z++) {
+                for (int y = 1; y <= 4; y++) {
+                    boolean wall = x == 0 || x == 5 || z == 0 || z == 5;
+                    helper.setBlock(x, y, z, wall ? Blocks.GLASS : Blocks.WATER);
+                }
+            }
+        }
+        ServerPlayer owner = (ServerPlayer) helper.makeMockServerPlayer(GameType.SURVIVAL);
+        Wolf scooter = makeScooter(helper, owner, new Vec3(2.5, 4.6, 2.5));
+        reset(scooter, false);
+        ScooterTricks.perform(scooter, ScooterTricks.Command.BANG_BANG);
+        double surface = helper.absoluteVec(new Vec3(0, 5.0, 0)).y;
+        helper.runAtTickTime(60, () -> {
+            assertTrick(helper, scooter, Trick.BANG_BANG, "control: the flop is still playing");
+            helper.assertTrue(scooter.getY() > surface - 1.0,
+                    "he sank during the flop (" + (surface - scooter.getY()) + " blocks below the surface)");
+            helper.succeed();
+        });
     }
 
     // -------------------------------------------------------------- no harm
