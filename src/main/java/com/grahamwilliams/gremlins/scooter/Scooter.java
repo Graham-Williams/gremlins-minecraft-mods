@@ -18,6 +18,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvent;
 import net.minecraft.tags.TagKey;
+import net.minecraft.tags.FluidTags;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityType;
@@ -27,10 +28,15 @@ import net.minecraft.world.entity.animal.wolf.Wolf;
 import net.minecraft.world.entity.animal.wolf.WolfSoundVariant;
 import net.minecraft.world.entity.animal.wolf.WolfSoundVariants;
 import net.minecraft.world.entity.animal.wolf.WolfVariant;
+import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.DyeColor;
 import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.item.Rarity;
 import net.minecraft.world.level.levelgen.Heightmap;
+import net.minecraft.world.level.portal.TeleportTransition;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
 import org.jspecify.annotations.Nullable;
 
@@ -154,29 +160,141 @@ public final class Scooter {
         setState(wolf, ScooterState.IDLE);
     }
 
+    /** How far round the spawn point to look for ground if its own column has none. */
+    private static final int SPAWN_SEARCH_RADIUS = 8;
+
     /**
-     * Moves him out of the void to safety, unhurt: to his owner if they are online in the
-     * same dimension, else to the level's spawn point. Returns false (leaving vanilla to
-     * handle it) only if he is not on a server level.
+     * Moves him out of the void to safety, unhurt, and returns true (so vanilla's
+     * out-of-world damage is skipped). Destinations, in order:
+     *
+     * <ol>
+     *   <li>his owner, if online (in the player list), alive, not a spectator, in the
+     *       same dimension and above solid ground there (he lands on that ground);</li>
+     *   <li>the world spawn point, in its own dimension (usually the overworld, even if he
+     *       fell out of the End or the Nether), on solid ground at or near it;</li>
+     *   <li>the overworld spawn point, the same way.</li>
+     * </ol>
+     *
+     * Every candidate must have solid ground with two clear blocks above it, below any
+     * ceiling (never on the Nether roof), so he cannot land in the void again and loop.
+     * If he was on a lead, the lead drops as an item where he lands.
      */
     public static boolean rescueFromVoid(Wolf wolf) {
         if (!(wolf.level() instanceof ServerLevel level)) {
             return false;
         }
-        wolf.removeLeash();
+        boolean wasLeashed = wolf.isLeashed();
+        if (wasLeashed) {
+            wolf.removeLeash(); // the lead item is dropped where he lands, not into the void
+        }
         wolf.setDeltaMovement(Vec3.ZERO);
         wolf.resetFallDistance();
-        // "Online" means in the server's player list, not merely a cached entity.
+
+        ServerLevel targetLevel = null;
+        BlockPos target = null;
         var ownerRef = wolf.getOwnerReference();
         ServerPlayer owner = ownerRef == null ? null : level.getServer().getPlayerList().getPlayer(ownerRef.getUUID());
-        if (owner != null && owner.level() == level && owner.isAlive()) {
-            wolf.teleportTo(owner.getX(), owner.getY(), owner.getZ());
-        } else {
-            BlockPos spawn = level.getRespawnData().pos();
-            BlockPos safe = level.getHeightmapPos(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, spawn);
-            wolf.teleportTo(safe.getX() + 0.5, safe.getY(), safe.getZ() + 0.5);
+        if (owner != null && owner.level() == level && owner.isAlive() && !owner.isSpectator()
+                && owner.getY() >= level.getMinY()) {
+            target = groundBelow(level, owner.blockPosition());
+            targetLevel = target != null ? level : null;
+        }
+        if (target == null) {
+            var respawn = level.getRespawnData();
+            ServerLevel spawnLevel = level.getServer().getLevel(respawn.dimension());
+            if (spawnLevel != null) {
+                target = groundNear(spawnLevel, respawn.pos());
+                targetLevel = target != null ? spawnLevel : null;
+            }
+        }
+        if (target == null) {
+            ServerLevel overworld = level.getServer().overworld();
+            BlockPos spawn = overworld.getRespawnData().pos();
+            target = groundNear(overworld, spawn);
+            targetLevel = overworld;
+            if (target == null) {
+                target = spawn; // a world with no ground anywhere near spawn: best effort
+            }
+        }
+
+        Vec3 to = Vec3.atBottomCenterOf(target);
+        Wolf landed = wolf;
+        if (targetLevel == level) {
+            wolf.teleportTo(to.x, to.y, to.z);
+        } else if (wolf.teleport(new TeleportTransition(targetLevel, to, Vec3.ZERO, wolf.getYRot(), wolf.getXRot(),
+                TeleportTransition.DO_NOTHING)) instanceof Wolf moved) {
+            landed = moved;
+        }
+        if (wasLeashed) {
+            ItemEntity lead = new ItemEntity(landed.level(), to.x, to.y + 0.5, to.z, new ItemStack(Items.LEAD));
+            lead.setDefaultPickUpDelay();
+            landed.level().addFreshEntity(lead);
         }
         return true;
+    }
+
+    /** The first safe standing spot at or below {@code from} in its column, or null. */
+    private static @Nullable BlockPos groundBelow(ServerLevel level, BlockPos from) {
+        int top = Math.min(from.getY(), ceilingLimit(level));
+        for (int y = top; y > level.getMinY(); y--) {
+            BlockPos pos = new BlockPos(from.getX(), y, from.getZ());
+            if (isSafeStandingSpot(level, pos)) {
+                return pos;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * A safe standing spot at or near {@code spawn}: searched top-down (below any
+     * ceiling) in the spawn column first, then in rings out to {@link #SPAWN_SEARCH_RADIUS}.
+     */
+    private static @Nullable BlockPos groundNear(ServerLevel level, BlockPos spawn) {
+        for (int r = 0; r <= SPAWN_SEARCH_RADIUS; r++) {
+            for (int dx = -r; dx <= r; dx++) {
+                for (int dz = -r; dz <= r; dz++) {
+                    if (Math.max(Math.abs(dx), Math.abs(dz)) != r) {
+                        continue;
+                    }
+                    int x = spawn.getX() + dx;
+                    int z = spawn.getZ() + dz;
+                    int top = level.dimensionType().hasCeiling()
+                            ? ceilingLimit(level)
+                            : Math.min(level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z), ceilingLimit(level));
+                    BlockPos found = groundBelow(level, new BlockPos(x, top, z));
+                    if (found != null) {
+                        return found;
+                    }
+                }
+            }
+        }
+        return null;
+    }
+
+    /** Highest Y worth standing at: below the roof in a ceiling dimension (the Nether). */
+    private static int ceilingLimit(ServerLevel level) {
+        return level.dimensionType().hasCeiling()
+                ? level.getMinY() + level.dimensionType().logicalHeight() - 8
+                : level.getMaxY();
+    }
+
+    /** Solid ground below, two non-colliding blocks for him, and no lava. */
+    private static boolean isSafeStandingSpot(ServerLevel level, BlockPos feet) {
+        BlockPos ground = feet.below();
+        if (ground.getY() < level.getMinY()) {
+            return false;
+        }
+        BlockState groundState = level.getBlockState(ground);
+        if (groundState.getCollisionShape(level, ground).isEmpty()) {
+            return false;
+        }
+        for (BlockPos pos : new BlockPos[] {feet, feet.above()}) {
+            BlockState state = level.getBlockState(pos);
+            if (!state.getCollisionShape(level, pos).isEmpty() || state.getFluidState().is(FluidTags.LAVA)) {
+                return false;
+            }
+        }
+        return !groundState.getFluidState().is(FluidTags.LAVA);
     }
 
     /** Creates Scooter at {@code owner}'s feet, facing the way they face, and adds him to the level. */

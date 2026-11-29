@@ -10,7 +10,7 @@ import net.minecraft.client.model.geom.builders.PartDefinition;
 
 /**
  * Scooter's long hair for the puppy body: thin, zero-thickness planes hanging off the
- * baby wolf's head, body, legs and tail, textured with {@code scooter_fur_baby.png}
+ * baby wolf's head, body, legs and tail, textured with {@code wheaten_fur_baby.png}
  * (64x64, partly see-through).
  *
  * <p>It is a {@link BabyWolfModel} whose parts have exactly the same names and pivots
