@@ -18,7 +18,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 @Mixin(AgeableMob.class)
 public abstract class AgeableMobMixin {
     @Inject(method = "canUseGoldenDandelion", at = @At("HEAD"), cancellable = true)
-    private static void gremlins$dandelionIgnoresScooter(
+    private static void gremlins$dandelionIgnoresPet(
             ItemStack itemInHand, boolean isBaby, int cooldown, Mob mob, CallbackInfoReturnable<Boolean> cir) {
         if (Scooter.isScooter(mob)) {
             cir.setReturnValue(false);
@@ -26,14 +26,14 @@ public abstract class AgeableMobMixin {
     }
 
     @Inject(method = "setAgeLocked(Z)V", at = @At("HEAD"), cancellable = true)
-    private void gremlins$scooterStaysAgeLocked(boolean locked, CallbackInfo ci) {
+    private void gremlins$petStaysAgeLocked(boolean locked, CallbackInfo ci) {
         if (!locked && Scooter.isScooter((AgeableMob) (Object) this)) {
             ci.cancel();
         }
     }
 
     @Inject(method = "setAge", at = @At("HEAD"), cancellable = true)
-    private void gremlins$scooterNeverGrowsUp(int newAge, CallbackInfo ci) {
+    private void gremlins$petNeverGrowsUp(int newAge, CallbackInfo ci) {
         if (newAge >= 0 && Scooter.isScooter((AgeableMob) (Object) this)) {
             ci.cancel();
         }

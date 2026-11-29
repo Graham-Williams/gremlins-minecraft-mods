@@ -17,7 +17,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 @Mixin(Entity.class)
 public abstract class EntityMixin {
     @Inject(method = "isInvulnerableToBase", at = @At("HEAD"), cancellable = true)
-    private void gremlins$scooterIgnoresCreativePlayers(DamageSource source, CallbackInfoReturnable<Boolean> cir) {
+    private void gremlins$petIgnoresCreativePlayers(DamageSource source, CallbackInfoReturnable<Boolean> cir) {
         if (Scooter.isScooter((Entity) (Object) this) && !source.is(DamageTypeTags.BYPASSES_INVULNERABILITY)) {
             cir.setReturnValue(true);
         }

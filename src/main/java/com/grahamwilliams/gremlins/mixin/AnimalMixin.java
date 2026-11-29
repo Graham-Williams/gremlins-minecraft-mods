@@ -16,14 +16,14 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 @Mixin(Animal.class)
 public abstract class AnimalMixin {
     @Inject(method = "canFallInLove", at = @At("HEAD"), cancellable = true)
-    private void gremlins$scooterCannotFallInLove(CallbackInfoReturnable<Boolean> cir) {
+    private void gremlins$petCannotFallInLove(CallbackInfoReturnable<Boolean> cir) {
         if (Scooter.isScooter((Animal) (Object) this)) {
             cir.setReturnValue(false);
         }
     }
 
     @Inject(method = "setInLove", at = @At("HEAD"), cancellable = true)
-    private void gremlins$scooterNeverInLove(Player player, CallbackInfo ci) {
+    private void gremlins$petNeverInLove(Player player, CallbackInfo ci) {
         if (Scooter.isScooter((Animal) (Object) this)) {
             ci.cancel();
         }

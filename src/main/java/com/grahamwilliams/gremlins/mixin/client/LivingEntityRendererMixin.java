@@ -13,7 +13,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 @Mixin(LivingEntityRenderer.class)
 public abstract class LivingEntityRendererMixin {
     @Inject(method = "setupRotations", at = @At("TAIL"))
-    private void gremlins$applyScooterPose(
+    private void gremlins$applyPetPose(
             LivingEntityRenderState state, PoseStack poseStack, float bodyRot, float entityScale, CallbackInfo ci) {
         ScooterPose pose = state.getData(ScooterPose.KEY);
         if (pose != null && pose != ScooterPose.NONE && state.deathTime <= 0.0F) {

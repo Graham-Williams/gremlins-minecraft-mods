@@ -32,7 +32,7 @@ public abstract class WolfMixin extends TamableAnimal {
 
     /** Adds the trick freeze (top priority) and the chase (just above follow-owner). */
     @Inject(method = "registerGoals", at = @At("TAIL"))
-    private void gremlins$addScooterGoals(CallbackInfo ci) {
+    private void gremlins$addPetGoals(CallbackInfo ci) {
         Wolf self = (Wolf) (Object) this;
         this.goalSelector.addGoal(0, new ScooterTrickGoal(self));
         this.goalSelector.addGoal(5, new ScooterChaseGoal(self));
@@ -40,7 +40,7 @@ public abstract class WolfMixin extends TamableAnimal {
 
     /** Ends finished tricks on the server. */
     @Inject(method = "tick", at = @At("TAIL"))
-    private void gremlins$tickScooter(CallbackInfo ci) {
+    private void gremlins$tickPet(CallbackInfo ci) {
         Wolf self = (Wolf) (Object) this;
         if (!this.level().isClientSide() && Scooter.isScooter(self)) {
             ScooterTricks.tick(self);
@@ -49,7 +49,7 @@ public abstract class WolfMixin extends TamableAnimal {
 
     /** Scooter never gets angry: no anger timer... */
     @Inject(method = "setPersistentAngerEndTime", at = @At("HEAD"), cancellable = true)
-    private void gremlins$scooterNeverAngry(long endTime, CallbackInfo ci) {
+    private void gremlins$petNeverAngry(long endTime, CallbackInfo ci) {
         if (endTime > 0 && Scooter.isScooter(this)) {
             ci.cancel();
         }
@@ -57,7 +57,7 @@ public abstract class WolfMixin extends TamableAnimal {
 
     /** ...and no one to be angry at. */
     @Inject(method = "setPersistentAngerTarget", at = @At("HEAD"), cancellable = true)
-    private void gremlins$scooterHasNoAngerTarget(EntityReference<LivingEntity> target, CallbackInfo ci) {
+    private void gremlins$petHasNoAngerTarget(EntityReference<LivingEntity> target, CallbackInfo ci) {
         if (target != null && Scooter.isScooter(this)) {
             ci.cancel();
         }
@@ -65,7 +65,7 @@ public abstract class WolfMixin extends TamableAnimal {
 
     /** No offspring with Scooter as either parent (covers a spawn egg used on him). */
     @Inject(method = "getBreedOffspring", at = @At("HEAD"), cancellable = true)
-    private void gremlins$scooterHasNoOffspring(ServerLevel level, AgeableMob partner, CallbackInfoReturnable<Wolf> cir) {
+    private void gremlins$petHasNoOffspring(ServerLevel level, AgeableMob partner, CallbackInfoReturnable<Wolf> cir) {
         if (Scooter.isScooter(this) || Scooter.isScooter(partner)) {
             cir.setReturnValue(null);
         }
@@ -92,7 +92,7 @@ public abstract class WolfMixin extends TamableAnimal {
 
     /** Scooter never mates, with either wolf as the one asking. */
     @Inject(method = "canMate", at = @At("HEAD"), cancellable = true)
-    private void gremlins$scooterCannotMate(Animal partner, CallbackInfoReturnable<Boolean> cir) {
+    private void gremlins$petCannotMate(Animal partner, CallbackInfoReturnable<Boolean> cir) {
         if (Scooter.isScooter(this) || Scooter.isScooter(partner)) {
             cir.setReturnValue(false);
         }

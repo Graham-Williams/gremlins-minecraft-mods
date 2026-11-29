@@ -16,7 +16,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 @Mixin(LivingEntity.class)
 public abstract class LivingEntityMixin {
     @Inject(method = "onBelowWorld", at = @At("HEAD"), cancellable = true)
-    private void gremlins$rescueScooter(CallbackInfo ci) {
+    private void gremlins$rescuePet(CallbackInfo ci) {
         if ((Object) this instanceof Wolf wolf && Scooter.isScooter(wolf) && Scooter.rescueFromVoid(wolf)) {
             ci.cancel();
         }

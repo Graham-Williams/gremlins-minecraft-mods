@@ -20,14 +20,14 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 @Mixin(Mob.class)
 public abstract class MobMixin {
     @Inject(method = "setTarget", at = @At("HEAD"), cancellable = true)
-    private void gremlins$scooterNeverTargets(LivingEntity target, CallbackInfo ci) {
+    private void gremlins$petNeverTargets(LivingEntity target, CallbackInfo ci) {
         if (target != null && Scooter.isScooter((Mob) (Object) this)) {
             ci.cancel();
         }
     }
 
     @Inject(method = "doHurtTarget", at = @At("HEAD"), cancellable = true)
-    private void gremlins$scooterNeverBites(ServerLevel level, Entity target, CallbackInfoReturnable<Boolean> cir) {
+    private void gremlins$petNeverBites(ServerLevel level, Entity target, CallbackInfoReturnable<Boolean> cir) {
         if (Scooter.isScooter((Mob) (Object) this)) {
             cir.setReturnValue(false);
         }
