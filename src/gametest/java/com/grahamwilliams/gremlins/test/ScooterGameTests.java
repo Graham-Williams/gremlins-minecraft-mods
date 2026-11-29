@@ -77,6 +77,7 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.storage.TagValueInput;
 import net.minecraft.world.level.storage.TagValueOutput;
 import net.minecraft.world.phys.AABB;
@@ -1076,6 +1077,77 @@ public class ScooterGameTests {
             stray.discard();
         } finally {
             level.getServer().getPlayerList().remove(owner);
+        }
+        helper.succeed();
+    }
+
+    /**
+     * His owner stands on a block shorter than a full block (farmland, a bottom slab):
+     * he lands beside his owner at the owner's level, not down in a cave or at spawn.
+     */
+    @GameTest(padding = PADDING)
+    public void rescuedToAnOwnerStandingOnFarmlandOrASlab(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        floor(helper);
+        groundAtSpawn(level);
+        // A sealed cave under the owner's spots, to catch any dive through the floor.
+        for (int x = 0; x < 8; x++) {
+            for (int z = 0; z < 8; z++) {
+                helper.setBlock(x, -1, z, Blocks.AIR);
+                helper.setBlock(x, -2, z, Blocks.AIR);
+                helper.setBlock(x, -3, z, Blocks.STONE);
+            }
+        }
+        helper.setBlock(2, 1, 2, Blocks.FARMLAND);
+        helper.setBlock(5, 1, 5, Blocks.SMOOTH_STONE_SLAB); // bottom half by default
+        ServerPlayer owner = helper.makeMockServerPlayerInLevel();
+        try {
+            for (var spot : List.of(new Vec3(2.5, 1.0 + 15.0 / 16.0, 2.5), new Vec3(5.5, 1.5, 5.5))) {
+                Vec3 at = helper.absoluteVec(spot);
+                owner.snapTo(at.x, at.y, at.z, 0.0F, 0.0F);
+                Wolf scooter = makeScooter(helper, owner, new Vec3(1.5, 2.0, 6.5));
+                scooter.teleportTo(scooter.getX(), level.getMinY() - 70.0, scooter.getZ());
+                scooter.checkBelowWorld();
+                helper.assertTrue(scooter.position().distanceTo(owner.position()) < 2.0
+                                && Math.abs(scooter.getY() - owner.getY()) < 0.6,
+                        "with his owner on " + level.getBlockState(BlockPos.containing(at.x, at.y - 0.1, at.z))
+                                + " he landed at " + scooter.position() + ", not beside his owner at " + owner.position());
+                scooter.discard();
+            }
+        } finally {
+            level.getServer().getPlayerList().remove(owner);
+        }
+        helper.succeed();
+    }
+
+    /**
+     * A column whose top has no room to stand (a pillar to the build limit) with a sealed
+     * cave inside: the search moves on to a neighbouring column's surface instead of
+     * diving into the cave.
+     */
+    @GameTest(padding = PADDING)
+    public void landingSearchSkipsABlockedColumnInsteadOfDivingIntoACave(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        floor(helper);
+        BlockPos column = helper.absolutePos(new BlockPos(3, 1, 3));
+        for (int y = column.getY(); y <= level.getMaxY(); y++) {
+            boolean cave = y == column.getY() + 1 || y == column.getY() + 2;
+            level.setBlock(new BlockPos(column.getX(), y, column.getZ()),
+                    cave ? Blocks.AIR.defaultBlockState() : Blocks.STONE.defaultBlockState(), 2);
+        }
+        Vec3 landing = Scooter.safeLandingNear(level, column);
+        helper.assertTrue(landing != null, "no landing found near the pillar");
+        BlockPos landed = BlockPos.containing(landing);
+        int surface = level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, landed.getX(), landed.getZ());
+        // The neighbouring column's surface is the test area's barrier roof here; any
+        // column top will do, as long as it is not the pillar's cave.
+        helper.assertTrue(landed.getX() != column.getX() || landed.getZ() != column.getZ(),
+                "landed in the pillar column at " + landing + " (cave at y " + (column.getY() + 1) + ")");
+        helper.assertTrue(Math.abs(landing.y - surface) < 0.01,
+                "landed at " + landing + ", not on top of its column (surface y " + surface + ")");
+        // Clean up the pillar above the test area.
+        for (int y = column.getY(); y <= level.getMaxY(); y++) {
+            level.setBlock(new BlockPos(column.getX(), y, column.getZ()), Blocks.AIR.defaultBlockState(), 2);
         }
         helper.succeed();
     }
