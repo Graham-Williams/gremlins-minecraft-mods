@@ -354,7 +354,11 @@ Otherwise vanilla tame behaviour: follows, teleports, sits on the owner's right-
 `ServerMessageEvents.CHAT_MESSAGE` calls `ScooterTricks.onChat`. It is already on the
 server thread: vanilla hands the signed message to a `FutureChain` whose executor is
 the server. Any player in the same level within 16 blocks can command him, except
-spectators; each speaker gets at most one obeyed command per 2 s. The message
+spectators; each speaker gets at most one obeyed command per 2 s. The cooldown stamp
+(the server tick count of the last obeyed command) is a non-persistent attachment on
+the player entity, so it dies with the entity and the server; a JVM-wide map once
+outlived the integrated server and blocked every command after a second singleplayer
+world was opened. A stamp later than the current tick counts as expired. The message
 is lower-cased and matched anywhere, with word boundaries ("cup" is not "up"); the
 first phrase in this order that matches, and whose condition holds, wins:
 

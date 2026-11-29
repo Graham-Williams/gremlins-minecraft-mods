@@ -119,6 +119,21 @@ test fails**. Per-test results land in `build/gametest/junit.xml`; the run direc
   Scooter's puppy body but not for a plain puppy or while he is invisible. It asserts
   nothing about pixels; the screenshots are for a person to look at. Loom does not hook
   it into `check`, so `./gradlew build` stays headless.
+- **End-to-end chat test** (`test/client/ScooterChatClientGameTest`, also run by
+  `runClientGameTest`): the client player types real chat through its connection;
+  the test waits for Scooter's state on the server and for the synced trick on the
+  client, for every trick, with and without a rabbit in view (sit and lie down must
+  hold through a chase), then opens a **second world in the same session** and
+  checks he obeys at once. The server game tests call `ScooterTricks.onChat` directly,
+  so only this test covers the real chat path. Aim the player at him (server-side
+  teleport with rotation) before "bang bang": he wanders.
+- **Gotcha: never keep per-player state in a JVM-wide static keyed on the server tick
+  count.** In singleplayer each world gets a new integrated server whose tick count
+  restarts at 0. The speaker cooldown used to be a static map, so after opening a
+  second world every command read as "too soon" for as long as the first world had
+  run: chat tricks silently did nothing. It now lives in a non-persistent attachment
+  on the player entity (`Scooter.LAST_COMMAND_TICK`), and a stamp from the future
+  counts as expired.
 - **Porting to a new Minecraft version:** bump `gradle.properties` and
   `fabric.mod.json`, then run `./gradlew build`. A green build means the mod loads and
   behaves on that version; it does not cover the client (icons, tooltip rendering,
@@ -247,7 +262,8 @@ the recorded dog (recovery). His death also clears the record.
   vanilla's wolf keys, so no subtitle names him.
 - **Chat tricks** (`ScooterTricks`, `ServerMessageEvents.CHAT_MESSAGE`, which already
   runs on the server thread): any non-spectator player within 16 blocks, at most one
-  obeyed command per speaker per 2 s; first matching phrase wins:
+  obeyed command per speaker per 2 s (stamped on the player entity, see the gotcha
+  above); first matching phrase wins:
   bang bang (speaker must look at him), roll over, lie down, sit/stay, up/come, speak.
   Matching uses word boundaries. Mid flop or roll only another flop or roll gets
   through. Poses are drawn client-side by pose-stack transforms (`ScooterPose`, via
