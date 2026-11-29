@@ -11,11 +11,13 @@ import net.fabricmc.fabric.api.client.gametest.v1.context.TestSingleplayerContex
 import net.minecraft.client.Minecraft;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.animal.rabbit.Rabbit;
 import net.minecraft.world.entity.animal.wolf.Wolf;
+import net.minecraft.world.item.ItemStack;
 
 /**
  * End to end: real chat typed on the client reaches the server's chat path, changes
@@ -42,11 +44,16 @@ public class ScooterChatClientGameTest implements FabricClientGameTest {
             });
             context.waitTicks(20);
 
-            // Summoned sitting: "up" stands him, "sit" sits him again.
+            // Summoned sitting. Sitting and standing are the owner's right-click only:
+            // "up" and "sit" in chat change nothing.
             chat(context, "up");
-            awaitServer(context, world, id, wolf -> !wolf.isOrderedToSit(), "'up' did not stand him up");
+            context.waitTicks(10);
+            awaitServer(context, world, id, Wolf::isOrderedToSit, "'up' in chat stood him up");
+            rightClick(world, id);
+            awaitServer(context, world, id, wolf -> !wolf.isOrderedToSit(), "the owner's right-click did not stand him");
             chat(context, "sit");
-            awaitServer(context, world, id, Wolf::isOrderedToSit, "'sit' did not sit him");
+            context.waitTicks(10);
+            awaitServer(context, world, id, wolf -> !wolf.isOrderedToSit(), "'sit' in chat sat him down");
             chat(context, "roll over");
             awaitServer(context, world, id, wolf -> Scooter.state(wolf).trick() == Trick.ROLL_OVER,
                     "'roll over' did not start a roll");
@@ -56,6 +63,13 @@ public class ScooterChatClientGameTest implements FabricClientGameTest {
             awaitServer(context, world, id, wolf -> Scooter.state(wolf).trick() == Trick.LIE_DOWN,
                     "'lie down' did not lay him down");
             awaitClient(context, id, Trick.LIE_DOWN, "lying down did not reach the client");
+            rightClick(world, id);
+            awaitClient(context, id, Trick.GET_UP, "getting up after the owner's right-click did not reach the client");
+            awaitServer(context, world, id, wolf -> Scooter.state(wolf).trick() == Trick.NONE && !wolf.isOrderedToSit(),
+                    "the owner's right-click did not get him up from lying");
+            chat(context, "lie down");
+            awaitServer(context, world, id, wolf -> Scooter.state(wolf).trick() == Trick.LIE_DOWN,
+                    "'lie down' did not lay him down again");
             lookAt(world, id); // he may have wandered since he was summoned
             chat(context, "bang bang");
             awaitServer(context, world, id, wolf -> Scooter.state(wolf).trick() == Trick.BANG_BANG,
@@ -73,12 +87,12 @@ public class ScooterChatClientGameTest implements FabricClientGameTest {
                 level.addFreshEntity(rabbit);
             });
             context.waitTicks(60);
-            chat(context, "sit");
-            awaitServer(context, world, id, Wolf::isOrderedToSit, "'sit' did not sit him near a rabbit");
+            rightClick(world, id);
+            awaitServer(context, world, id, Wolf::isOrderedToSit, "the owner's right-click did not sit him near a rabbit");
             context.waitTicks(20);
             awaitServer(context, world, id, Wolf::isOrderedToSit, "he got up again to chase the rabbit");
-            chat(context, "up");
-            awaitServer(context, world, id, wolf -> !wolf.isOrderedToSit(), "'up' did not stand him up near a rabbit");
+            rightClick(world, id);
+            awaitServer(context, world, id, wolf -> !wolf.isOrderedToSit(), "the owner's right-click did not stand him near a rabbit");
             context.waitTicks(40);
             chat(context, "lie down");
             awaitServer(context, world, id, wolf -> Scooter.state(wolf).trick() == Trick.LIE_DOWN,
@@ -86,14 +100,13 @@ public class ScooterChatClientGameTest implements FabricClientGameTest {
             context.waitTicks(20);
             awaitServer(context, world, id, wolf -> Scooter.state(wolf).trick() == Trick.LIE_DOWN,
                     "he got up from lying down to chase the rabbit");
-            chat(context, "up");
-            context.waitTicks(40);
             chat(context, "roll over");
             awaitServer(context, world, id, wolf -> Scooter.state(wolf).trick() == Trick.ROLL_OVER,
                     "'roll over' did not start a roll near a rabbit");
             context.waitTicks(40);
-            chat(context, "sit"); // hold him still so the speaker can look at him
-            awaitServer(context, world, id, Wolf::isOrderedToSit, "'sit' did not sit him near a rabbit");
+            chat(context, "lie down"); // hold him still so the speaker can look at him
+            awaitServer(context, world, id, wolf -> Scooter.state(wolf).trick() == Trick.LIE_DOWN,
+                    "'lie down' did not lay him down near a rabbit");
             lookAt(world, id);
             chat(context, "bang bang");
             awaitServer(context, world, id, wolf -> Scooter.state(wolf).trick() == Trick.BANG_BANG,
@@ -114,9 +127,20 @@ public class ScooterChatClientGameTest implements FabricClientGameTest {
                 return wolf.getUUID();
             });
             context.waitTicks(20);
-            context.runOnClient(minecraft -> minecraft.player.connection.sendChat("up"));
-            awaitServer(context, world, id, wolf -> !wolf.isOrderedToSit(), "'up' in a second world did not stand him up");
+            context.runOnClient(minecraft -> minecraft.player.connection.sendChat("lie down"));
+            awaitServer(context, world, id, wolf -> Scooter.state(wolf).trick() == Trick.LIE_DOWN,
+                    "'lie down' in a second world did not lay him down");
         }
+    }
+
+    /** The owner's empty-hand right-click on him, server-side, as the game does it. */
+    private static void rightClick(TestSingleplayerContext world, UUID id) {
+        world.getServer().runOnServer(server -> {
+            ServerPlayer player = server.getPlayerList().getPlayers().get(0);
+            Wolf wolf = (Wolf) server.overworld().getEntity(id);
+            player.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
+            wolf.interact(player, InteractionHand.MAIN_HAND, wolf.position());
+        });
     }
 
     /** Turns the server-side player to look straight at him (as a real player would). */

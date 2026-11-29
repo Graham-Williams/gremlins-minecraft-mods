@@ -425,29 +425,35 @@ public class ScooterGameTests {
         assertTrick(helper, scooter, Trick.LIE_DOWN, "lie down");
         helper.assertTrue(scooter.isOrderedToSit(), "lie down did not keep him put");
 
-        for (String sit : List.of("sit!", "Stay there")) {
-            reset(scooter, false);
-            say(scooter, speaker, sit);
-            assertTrick(helper, scooter, Trick.NONE, sit);
-            helper.assertTrue(scooter.isOrderedToSit(), "'" + sit + "' did not sit him");
-        }
-
-        for (String up : List.of("Up!", "come here")) {
-            reset(scooter, true);
-            say(scooter, speaker, up);
-            assertTrick(helper, scooter, Trick.NONE, up);
-            helper.assertFalse(scooter.isOrderedToSit(), "'" + up + "' did not stand him up");
-        }
-
         reset(scooter, false);
         say(scooter, speaker, "Speak!");
         assertTrick(helper, scooter, Trick.SPEAK, "speak");
 
-        // Word boundaries: "cup" is not "up", "visit" is not "sit".
-        reset(scooter, true);
-        say(scooter, speaker, "a cup of tea, then a visit");
-        helper.assertTrue(scooter.isOrderedToSit(), "'cup' stood him up");
-        assertTrick(helper, scooter, Trick.NONE, "cup / visit");
+        // Word boundaries: "unspeakable" is not "speak".
+        reset(scooter, false);
+        say(scooter, speaker, "that was unspeakable");
+        assertTrick(helper, scooter, Trick.NONE, "unspeakable");
+        helper.succeed();
+    }
+
+    /**
+     * Sitting and standing are the owner's right-click only: "sit", "stay", "up" and
+     * "come" in chat change nothing, whether he is sitting or standing.
+     */
+    @GameTest(padding = PADDING)
+    public void sitStayUpAndComeAreNotChatCommands(GameTestHelper helper) {
+        ServerPlayer owner = (ServerPlayer) helper.makeMockServerPlayer(GameType.SURVIVAL);
+        Wolf scooter = makeScooter(helper, owner, new Vec3(2.5, 1.0, 2.5));
+        ServerPlayer speaker = speakerLookingAt(helper, scooter, new Vec3(6.5, 1.0, 2.5));
+        for (boolean sitting : List.of(true, false)) {
+            for (String phrase : List.of("sit!", "Stay there", "Up!", "come here")) {
+                reset(scooter, sitting);
+                say(scooter, speaker, phrase);
+                assertTrick(helper, scooter, Trick.NONE, phrase);
+                helper.assertValueEqual(scooter.isOrderedToSit(), sitting,
+                        "sitting after '" + phrase + "' (was " + sitting + ")");
+            }
+        }
         helper.succeed();
     }
 
@@ -457,14 +463,14 @@ public class ScooterGameTests {
         Wolf scooter = makeScooter(helper, owner, new Vec3(2.5, 1.0, 2.5));
         ServerPlayer speaker = speakerLookingAt(helper, scooter, new Vec3(6.5, 1.0, 2.5));
 
-        // Flop and roll clear sitting.
+        // Flop and roll clear sitting; roll over is listed before lie down.
         reset(scooter, true);
-        say(scooter, speaker, "sit, then roll over");
-        assertTrick(helper, scooter, Trick.ROLL_OVER, "roll over listed before sit");
+        say(scooter, speaker, "lie down, then roll over");
+        assertTrick(helper, scooter, Trick.ROLL_OVER, "roll over listed before lie down");
         helper.assertFalse(scooter.isOrderedToSit(), "roll over left him sitting");
 
         // Mid-roll: other commands are ignored...
-        for (String ignored : List.of("sit", "lie down", "up", "speak")) {
+        for (String ignored : List.of("lie down", "speak")) {
             say(scooter, speaker, ignored);
             assertTrick(helper, scooter, Trick.ROLL_OVER, ignored + " during a roll");
         }
@@ -483,27 +489,46 @@ public class ScooterGameTests {
         helper.succeed();
     }
 
-    @GameTest(padding = PADDING)
-    public void lyingDownEndsByGettingUp(GameTestHelper helper) {
-        ServerPlayer owner = (ServerPlayer) helper.makeMockServerPlayer(GameType.SURVIVAL);
+    /**
+     * Lying down holds through "speak" and chat that is not a trick; the owner's
+     * right-click gets him up (the get-up animation, then standing), and a right-click on
+     * a sitting Scooter stands him, as vanilla does.
+     */
+    @GameTest(padding = PADDING, maxTicks = 60)
+    public void ownersRightClickGetsHimUp(GameTestHelper helper) {
+        floor(helper);
+        ServerPlayer owner = helper.makeMockServerPlayerInLevel();
+        helper.runBeforeTestEnd(() -> helper.getLevel().getServer().getPlayerList().remove(owner));
+        placeOwner(helper, owner, new Vec3(5.5, 1.0, 2.5));
         Wolf scooter = makeScooter(helper, owner, new Vec3(2.5, 1.0, 2.5));
-        ServerPlayer speaker = speakerLookingAt(helper, scooter, new Vec3(6.5, 1.0, 2.5));
+        ServerPlayer speaker = speakerLookingAt(helper, scooter, new Vec3(6.5, 1.0, 4.5));
 
         reset(scooter, false);
         say(scooter, speaker, "lie down");
-        say(scooter, speaker, "speak");
-        assertTrick(helper, scooter, Trick.LIE_DOWN, "speak while lying");
+        for (String phrase : List.of("speak", "up", "come", "sit")) {
+            say(scooter, speaker, phrase);
+            assertTrick(helper, scooter, Trick.LIE_DOWN, "'" + phrase + "' while lying");
+        }
+        rightClick(scooter, owner);
+        helper.assertFalse(scooter.isOrderedToSit(), "the right-click left him held in place");
+        helper.runAfterDelay(2, () -> assertTrick(helper, scooter, Trick.GET_UP, "lying, just after the right-click"));
+        helper.runAfterDelay(2 + Trick.GET_UP.durationTicks + 2, () -> {
+            assertTrick(helper, scooter, Trick.NONE, "lying, after getting up");
+            helper.assertFalse(scooter.isInSittingPose(), "he is still down after getting up");
+            // Sitting: one right-click stands him.
+            reset(scooter, true);
+            rightClick(scooter, owner);
+            helper.assertFalse(scooter.isOrderedToSit(), "a right-click did not stand him from sitting");
+            rightClick(scooter, owner);
+            helper.assertTrue(scooter.isOrderedToSit(), "control: a second right-click did not sit him");
+            helper.succeed();
+        });
+    }
 
-        say(scooter, speaker, "up");
-        assertTrick(helper, scooter, Trick.GET_UP, "up while lying");
-        helper.assertFalse(scooter.isOrderedToSit(), "up while lying left him held in place");
-
-        reset(scooter, false);
-        say(scooter, speaker, "lie down");
-        say(scooter, speaker, "sit");
-        assertTrick(helper, scooter, Trick.GET_UP, "sit while lying");
-        helper.assertTrue(scooter.isOrderedToSit(), "sit while lying did not sit him");
-        helper.succeed();
+    /** The owner's empty-hand right-click, as the game does it. */
+    private static void rightClick(Wolf scooter, ServerPlayer owner) {
+        owner.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
+        scooter.interact(owner, InteractionHand.MAIN_HAND, scooter.position());
     }
 
     /** The pose curves hit the spec's key frames (the renderer draws exactly these). */
@@ -600,14 +625,14 @@ public class ScooterGameTests {
         ServerPlayer first = speakerLookingAt(helper, scooter, new Vec3(5.5, 1.0, 2.5));
         ServerPlayer second = speakerLookingAt(helper, scooter, new Vec3(5.5, 1.0, 4.5));
         reset(scooter, false);
-        say(scooter, first, "sit");
-        ScooterTricks.onChat(first, "up"); // straight after: ignored
-        helper.assertTrue(scooter.isOrderedToSit(), "a second command inside the cooldown was obeyed");
-        ScooterTricks.onChat(second, "up"); // someone else: obeyed
-        helper.assertFalse(scooter.isOrderedToSit(), "another speaker was blocked by the first one's cooldown");
+        say(scooter, first, "speak");
+        ScooterTricks.onChat(first, "lie down"); // straight after: ignored
+        assertTrick(helper, scooter, Trick.SPEAK, "a second command inside the cooldown");
+        ScooterTricks.onChat(second, "lie down"); // someone else: obeyed
+        assertTrick(helper, scooter, Trick.LIE_DOWN, "another speaker's command during the first one's cooldown");
         helper.runAfterDelay(ScooterTricks.SPEAKER_COOLDOWN_TICKS + 1, () -> {
-            ScooterTricks.onChat(first, "sit");
-            helper.assertTrue(scooter.isOrderedToSit(), "the first speaker was still blocked after the cooldown");
+            ScooterTricks.onChat(first, "roll over");
+            assertTrick(helper, scooter, Trick.ROLL_OVER, "the first speaker's command after the cooldown");
             helper.succeed();
         });
     }
@@ -630,7 +655,7 @@ public class ScooterGameTests {
         helper.succeed();
     }
 
-    /** Every trick works mid-chase: sit and lie down end it, flop and roll play at once. */
+    /** Every trick works mid-chase: lie down and a right-click sit end it, flop and roll play at once. */
     @GameTest(padding = PADDING)
     public void everyTrickWorksMidChase(GameTestHelper helper) {
         ServerPlayer owner = helper.makeMockServerPlayerInLevel();
@@ -639,7 +664,7 @@ public class ScooterGameTests {
             placeOwner(helper, owner, new Vec3(1.5, 1.0, 1.5));
             Wolf scooter = makeScooter(helper, owner, new Vec3(1.5, 1.0, 4.5));
             helper.spawnWithNoFreeWill(EntityTypes.RABBIT, new Vec3(6.5, 1.0, 4.5));
-            for (var command : List.of(ScooterTricks.Command.SIT, ScooterTricks.Command.LIE_DOWN,
+            for (var command : List.of(ScooterTricks.Command.LIE_DOWN,
                     ScooterTricks.Command.ROLL_OVER, ScooterTricks.Command.BANG_BANG)) {
                 reset(scooter, false);
                 ScooterChaseGoal chase = new ScooterChaseGoal(scooter);
@@ -649,6 +674,14 @@ public class ScooterGameTests {
                 helper.assertFalse(chase.canContinueToUse(), "the chase went on after " + command);
                 chase.stop();
             }
+            // The owner's right-click sits him mid-chase too.
+            reset(scooter, false);
+            ScooterChaseGoal chase = new ScooterChaseGoal(scooter);
+            helper.assertTrue(chase.canStart(), "control: no chase before the right-click");
+            chase.start();
+            rightClick(scooter, owner);
+            helper.assertFalse(chase.canContinueToUse(), "the chase went on after the owner's right-click");
+            chase.stop();
             reset(scooter, false);
             ScooterTricks.perform(scooter, ScooterTricks.Command.BANG_BANG);
             assertTrick(helper, scooter, Trick.BANG_BANG, "bang bang mid-chase");
@@ -723,7 +756,7 @@ public class ScooterGameTests {
         floor(helper);
         placeOwner(helper, owner, new Vec3(1.5, 1.0, 1.5));
         Wolf scooter = makeScooter(helper, owner, new Vec3(1.5, 1.0, 4.5));
-        ScooterTricks.perform(scooter, ScooterTricks.Command.UP);
+        reset(scooter, false); // standing
         Rabbit rabbit = helper.spawnWithNoFreeWill(EntityTypes.RABBIT, new Vec3(6.5, 1.0, 6.5));
         float health = rabbit.getHealth();
         drainPackets(owner);
@@ -779,7 +812,7 @@ public class ScooterGameTests {
         placeOwner(helper, owner, new Vec3(1.5, 1.0, 1.5));
         Wolf scooter = makeScooter(helper, owner, new Vec3(1.5, 1.0, 4.5));
         scooter.setNoAi(true); // only the goal under test acts
-        ScooterTricks.perform(scooter, ScooterTricks.Command.UP);
+        reset(scooter, false); // standing
         helper.spawnWithNoFreeWill(EntityTypes.RABBIT, new Vec3(6.5, 1.0, 4.5));
         helper.runBeforeTestEnd(() -> helper.getLevel().getServer().getPlayerList().remove(owner));
         ScooterChaseGoal chase = new ScooterChaseGoal(scooter);
@@ -807,7 +840,7 @@ public class ScooterGameTests {
             floor(helper);
             placeOwner(helper, owner, new Vec3(1.5, 1.0, 1.5));
             Wolf scooter = makeScooter(helper, owner, new Vec3(1.5, 1.0, 4.5));
-            ScooterTricks.perform(scooter, ScooterTricks.Command.UP);
+            reset(scooter, false); // standing
             Vec3 quarryAt = new Vec3(6.5, 1.0, 4.5);
 
             Cat pet = helper.spawnWithNoFreeWill(EntityTypes.CAT, quarryAt);
@@ -861,7 +894,7 @@ public class ScooterGameTests {
             floor(helper);
             placeOwner(helper, owner, new Vec3(1.5, 1.0, 1.5));
             Wolf scooter = makeScooter(helper, owner, new Vec3(1.5, 1.0, 4.5));
-            ScooterTricks.perform(scooter, ScooterTricks.Command.UP);
+            reset(scooter, false); // standing
             // A rabbit walled in with stone on every side.
             for (int x = 5; x <= 7; x++) {
                 for (int y = 1; y <= 3; y++) {
@@ -891,7 +924,7 @@ public class ScooterGameTests {
             floor(helper);
             placeOwner(helper, owner, new Vec3(1.5, 1.0, 1.5));
             Wolf scooter = makeScooter(helper, owner, new Vec3(1.5, 1.0, 4.5));
-            ScooterTricks.perform(scooter, ScooterTricks.Command.UP);
+            reset(scooter, false); // standing
             Rabbit rabbit = helper.spawnWithNoFreeWill(EntityTypes.RABBIT, new Vec3(6.5, 1.0, 4.5));
             soundsHeard(owner); // drain
 
@@ -903,8 +936,8 @@ public class ScooterGameTests {
                     "growls heard as the chase started (heard " + heard + ")");
             helper.assertTrue(chase.canContinueToUse(), "control: the chase stopped on its own");
 
-            ScooterTricks.perform(scooter, ScooterTricks.Command.SIT);
-            helper.assertFalse(chase.canContinueToUse(), "the chase went on after he was told to sit");
+            rightClick(scooter, owner);
+            helper.assertFalse(chase.canContinueToUse(), "the chase went on after his owner sat him");
             chase.stop();
             rabbit.discard();
         } finally {
@@ -978,7 +1011,7 @@ public class ScooterGameTests {
             helper.getLevel().getServer().getPlayerList().remove(wolfsOwner);
         });
         Wolf scooter = makeScooter(helper, scootersOwner, new Vec3(1.5, 1.0, 3.5));
-        ScooterTricks.perform(scooter, ScooterTricks.Command.UP);
+        reset(scooter, false); // standing
         Wolf control = tameWolf(helper, wolfsOwner, new Vec3(6.5, 1.0, 4.5));
         Mob zombieA = helper.spawnWithNoFreeWill(EntityTypes.HUSK, new Vec3(3.5, 1.0, 1.5));
         Mob zombieB = helper.spawnWithNoFreeWill(EntityTypes.HUSK, new Vec3(4.5, 1.0, 6.5));
@@ -1006,7 +1039,7 @@ public class ScooterGameTests {
             helper.getLevel().getServer().getPlayerList().remove(wolfsOwner);
         });
         Wolf scooter = makeScooter(helper, scootersOwner, new Vec3(1.5, 1.0, 3.5));
-        ScooterTricks.perform(scooter, ScooterTricks.Command.UP);
+        reset(scooter, false); // standing
         Wolf control = tameWolf(helper, wolfsOwner, new Vec3(6.5, 1.0, 4.5));
         Mob sheepA = helper.spawnWithNoFreeWill(EntityTypes.SHEEP, new Vec3(3.5, 1.0, 1.5));
         Mob sheepB = helper.spawnWithNoFreeWill(EntityTypes.SHEEP, new Vec3(4.5, 1.0, 6.5));
@@ -1028,7 +1061,7 @@ public class ScooterGameTests {
         ServerLevel level = helper.getLevel();
         ServerPlayer owner = (ServerPlayer) helper.makeMockServerPlayer(GameType.SURVIVAL);
         Wolf scooter = makeScooter(helper, owner, new Vec3(1.5, 1.0, 1.5));
-        ScooterTricks.perform(scooter, ScooterTricks.Command.UP);
+        reset(scooter, false); // standing
         Wolf control = helper.spawn(EntityTypes.WOLF, new Vec3(6.5, 1.0, 6.5));
         Mob zombieA = helper.spawnWithNoFreeWill(EntityTypes.HUSK, new Vec3(3.5, 1.0, 1.5));
         Mob zombieB = helper.spawnWithNoFreeWill(EntityTypes.HUSK, new Vec3(4.5, 1.0, 6.5));
