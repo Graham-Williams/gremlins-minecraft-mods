@@ -251,7 +251,7 @@ the recorded dog (recovery). His death also clears the record.
   action bar and is kept; give is refused.
 - **Look:** wolf variant `gremlins:wheaten` with an empty `spawn_conditions` (never
   spawns naturally); he wears the baby textures
-  `textures/entity/wolf/scooter{,_tame,_angry}_baby.png` (32x32, `BabyWolfModel`
+  `textures/entity/wolf/wheaten{,_tame,_angry}_baby.png` (32x32, `BabyWolfModel`
   layout); the adult 64x32 ones are kept but unused. The `cute` sound set, red collar,
   `minecraft:scale` 1.1 on the puppy body (`Scooter.SCALE`).
 - **Long hair** (client only): `ScooterFurLayer` draws `ScooterFurModel`, zero-thickness

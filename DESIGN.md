@@ -322,7 +322,7 @@ and synced to every client. Every Scooter behaviour checks it; no other wolf cha
   ticks, feeding age-ups and `setBaby(false)` all leave him a puppy.
 - **Look:** wolf variant `gremlins:wheaten` (`data/gremlins/wolf_variant/wheaten.json`)
   with an empty `spawn_conditions`, so variant selection never picks it. The baby
-  assets `textures/entity/wolf/scooter{,_tame,_angry}_baby.png` (32x32,
+  assets `textures/entity/wolf/wheaten{,_tame,_angry}_baby.png` (32x32,
   `BabyWolfModel` layout) are what he wears. The adult assets
   `scooter{,_tame,_angry}.png` (64x32, vanilla wolf layout, with eyes also in the
   off-face spot Fresh Animations uses for blinking) stay for completeness; he never

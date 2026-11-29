@@ -1,13 +1,13 @@
 {
   "assets": {
-    "angry": "gremlins:entity/wolf/scooter_angry",
-    "tame": "gremlins:entity/wolf/scooter_tame",
-    "wild": "gremlins:entity/wolf/scooter"
+    "angry": "gremlins:entity/wolf/wheaten_angry",
+    "tame": "gremlins:entity/wolf/wheaten_tame",
+    "wild": "gremlins:entity/wolf/wheaten"
   },
   "baby_assets": {
-    "angry": "gremlins:entity/wolf/scooter_angry_baby",
-    "tame": "gremlins:entity/wolf/scooter_tame_baby",
-    "wild": "gremlins:entity/wolf/scooter_baby"
+    "angry": "gremlins:entity/wolf/wheaten_angry_baby",
+    "tame": "gremlins:entity/wolf/wheaten_tame_baby",
+    "wild": "gremlins:entity/wolf/wheaten_baby"
   },
   "spawn_conditions": []
 }

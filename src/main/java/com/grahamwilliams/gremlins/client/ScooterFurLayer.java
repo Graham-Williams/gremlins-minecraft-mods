@@ -17,7 +17,7 @@ import net.minecraft.resources.Identifier;
  * for the adult body, and while he is invisible.
  */
 public class ScooterFurLayer extends RenderLayer<WolfRenderState, WolfModel> {
-    public static final Identifier TEXTURE = Gremlins.id("textures/entity/wolf/scooter_fur_baby.png");
+    public static final Identifier TEXTURE = Gremlins.id("textures/entity/wolf/wheaten_fur_baby.png");
 
     private final ScooterFurModel model = new ScooterFurModel(ScooterFurModel.createFurLayer().bakeRoot());
 
