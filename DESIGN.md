@@ -364,7 +364,8 @@ and synced to every client. Every Scooter behaviour checks it; no other wolf cha
   intercepts `onBelowWorld` for him and `Scooter.rescueFromVoid` moves him, unhurt, to
   the first safe destination of: (1) solid ground below his owner, if the owner is in
   the server's player list, alive, not a spectator, in the same dimension and not below
-  the world; (2) the world spawn in its own dimension (normally the overworld, so out
+  the world (if the owner is high above the ground, gliding or flying, the surface
+  search below is run round the owner instead); (2) the world spawn in its own dimension (normally the overworld, so out
   of the End or the Nether he crosses over with a `TeleportTransition`), on solid
   ground in the spawn column or up to 8 blocks round it; (3) the overworld spawn the
   same way. A landing is ground he can stand on (a colliding block below, or a block
@@ -374,7 +375,8 @@ and synced to every client. Every Scooter behaviour checks it; no other wolf cha
   blocks below its top, so a blocked column moves on to the next one and he never ends
   up in a cave under the owner's base or the spawn point; in a ceiling dimension each
   column is searched from below the roof, so never on the Nether roof. Never back over
-  the void, so no rescue loops. Only a world with no
+  the void, so no rescue loops. Powder snow is never a landing (it reports no collision
+  when checked without an entity). Only a world with no
   ground at all near spawn gets the bare spawn point. A lead he was on is removed and
   dropped as an item where he lands (not into the void). `/kill` (generic kill) is
   unaffected and still kills him, which clears the record.

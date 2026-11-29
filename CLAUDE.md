@@ -269,7 +269,8 @@ the recorded dog (recovery). His death also clears the record.
   works), so nobody else can drag him off. Falling out of the world (damage that
   bypasses invulnerability) never kills him: `LivingEntityMixin` calls
   `Scooter.rescueFromVoid`, which lands him, unhurt, on solid ground below his owner
-  (online, alive, not spectating, same dimension, not below the world themselves), else
+  (online, alive, not spectating, same dimension, not below the world themselves; if
+  the owner is high up, on the surface round them; never in powder snow), else
   at the world spawn in its own dimension (so out of the End or Nether he goes to the
   overworld spawn), searching up to 8 blocks round it (each sky-open column only 4
   blocks below its top, so never into a cave; farmland, slabs and other short blocks
