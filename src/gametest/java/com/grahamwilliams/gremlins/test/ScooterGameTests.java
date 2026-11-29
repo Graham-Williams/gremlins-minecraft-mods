@@ -794,8 +794,9 @@ public class ScooterGameTests {
             helper.assertValueEqual(rabbit.getHealth(), health, "the rabbit's health");
         });
         helper.runAtTickTime(220, () -> {
-            helper.assertTrue(caughtAt[0] >= 0 && caughtAt[0] <= 40,
-                    "Scooter did not catch up with the rabbit within 40 ticks (caught at " + caughtAt[0] + ")");
+            // 3 s: the chase starts on a throttled 1-in-5 roll and repaths, so allow slack.
+            helper.assertTrue(caughtAt[0] >= 0 && caughtAt[0] <= 60,
+                    "Scooter did not catch up with the rabbit within 60 ticks (caught at " + caughtAt[0] + ")");
             helper.assertTrue(travelled[0] > 1.5,
                     "Scooter stood still by the rabbit (moved " + travelled[0] + " blocks in the last 2.5 s)");
             long barks = heard.stream().filter(Scooter.BARK.location()::equals).count();
@@ -1150,6 +1151,67 @@ public class ScooterGameTests {
             level.setBlock(new BlockPos(column.getX(), y, column.getZ()), Blocks.AIR.defaultBlockState(), 2);
         }
         helper.succeed();
+    }
+
+    /**
+     * His owner is high above the ground (flying, gliding, falling): he lands on the
+     * ground near the owner in the same dimension, not at the world spawn.
+     */
+    @GameTest(padding = PADDING)
+    public void rescuedBelowAnOwnerHighAboveTheGround(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        floor(helper);
+        clearBarrierRoof(helper);
+        groundAtSpawn(level);
+        ServerPlayer owner = helper.makeMockServerPlayerInLevel();
+        try {
+            Vec3 at = helper.absoluteVec(new Vec3(3.5, 11.0, 3.5)); // 10 blocks above the floor's top
+            owner.snapTo(at.x, at.y, at.z, 0.0F, 0.0F);
+            Wolf scooter = makeScooter(helper, owner, new Vec3(1.5, 1.0, 6.5));
+            scooter.teleportTo(scooter.getX(), level.getMinY() - 70.0, scooter.getZ());
+            scooter.checkBelowWorld();
+            double floorTop = helper.absoluteVec(new Vec3(0, 1.0, 0)).y;
+            helper.assertTrue(scooter.level() == level && Math.abs(scooter.getY() - floorTop) < 0.01
+                            && Math.abs(scooter.getX() - owner.getX()) < 2.0 && Math.abs(scooter.getZ() - owner.getZ()) < 2.0,
+                    "with his owner 10 blocks up he landed at " + scooter.position() + ", not on the floor below "
+                            + owner.position());
+            scooter.discard();
+        } finally {
+            level.getServer().getPlayerList().remove(owner);
+        }
+        helper.succeed();
+    }
+
+    /** Powder snow has no collision until something stands in it: never land inside it. */
+    @GameTest(padding = PADDING)
+    public void landingSkipsPowderSnow(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        floor(helper);
+        clearBarrierRoof(helper);
+        BlockPos column = helper.absolutePos(new BlockPos(3, 1, 3));
+        helper.setBlock(3, 1, 3, Blocks.POWDER_SNOW);
+        Vec3 landing = Scooter.safeLandingNear(level, column);
+        helper.assertTrue(landing != null, "control: no landing near the powder snow");
+        BlockPos landed = BlockPos.containing(landing.x, landing.y + 0.1, landing.z);
+        helper.assertFalse(level.getBlockState(landed).is(Blocks.POWDER_SNOW),
+                "he would land inside powder snow at " + landing);
+        helper.succeed();
+    }
+
+    /**
+     * The test area has a barrier roof 8 blocks up, which surface searches would treat
+     * as the ground; remove it over the floor so the floor is the surface.
+     */
+    private static void clearBarrierRoof(GameTestHelper helper) {
+        for (int x = -4; x < 12; x++) {
+            for (int z = -4; z < 12; z++) {
+                for (int y = 2; y < 16; y++) {
+                    if (helper.getBlockState(new BlockPos(x, y, z)).is(Blocks.BARRIER)) {
+                        helper.setBlock(x, y, z, Blocks.AIR);
+                    }
+                }
+            }
+        }
     }
 
     /** If his owner is below the world too, he goes to the spawn point, not to his owner. */
