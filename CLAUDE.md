@@ -271,7 +271,9 @@ the recorded dog (recovery). His death also clears the record.
   `Scooter.rescueFromVoid`, which lands him, unhurt, on solid ground below his owner
   (online, alive, not spectating, same dimension, not below the world themselves), else
   at the world spawn in its own dimension (so out of the End or Nether he goes to the
-  overworld spawn), searching up to 8 blocks round it, never on the Nether roof, else
+  overworld spawn), searching up to 8 blocks round it (each sky-open column only 4
+  blocks below its top, so never into a cave; farmland, slabs and other short blocks
+  count as ground), never on the Nether roof, else
   the overworld spawn. A lead he was on drops as an item where he lands. `/kill` still
   kills him and clears the record. Tests force-load the spawn chunk to find a dog moved
   there, and put a block of ground at the (void) test-world spawn.
