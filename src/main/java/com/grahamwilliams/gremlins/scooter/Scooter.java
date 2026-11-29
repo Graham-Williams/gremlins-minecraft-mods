@@ -8,6 +8,7 @@ import net.fabricmc.fabric.api.attachment.v1.AttachmentType;
 import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
 import net.fabricmc.fabric.api.message.v1.ServerMessageEvents;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.Registry;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -38,6 +39,7 @@ import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.portal.TeleportTransition;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.phys.shapes.VoxelShape;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -175,8 +177,11 @@ public final class Scooter {
      *   <li>the overworld spawn point, the same way.</li>
      * </ol>
      *
-     * Every candidate must have solid ground with two clear blocks above it, below any
-     * ceiling (never on the Nether roof), so he cannot land in the void again and loop.
+     * Every landing needs ground he can stand on (a full block below, or a shorter block
+     * such as farmland or a slab that he stands on top of), clear space above and no
+     * lava, below any ceiling (never on the Nether roof), so he cannot land in the void
+     * again and loop. Sky-open columns are searched only a few blocks below their top, so
+     * he never ends up in a cave under the owner or under the spawn point.
      * If he was on a lead, the lead drops as an item where he lands.
      */
     public static boolean rescueFromVoid(Wolf wolf) {
@@ -191,33 +196,35 @@ public final class Scooter {
         wolf.resetFallDistance();
 
         ServerLevel targetLevel = null;
-        BlockPos target = null;
+        Vec3 to = null;
         var ownerRef = wolf.getOwnerReference();
         ServerPlayer owner = ownerRef == null ? null : level.getServer().getPlayerList().getPlayer(ownerRef.getUUID());
         if (owner != null && owner.level() == level && owner.isAlive() && !owner.isSpectator()
                 && owner.getY() >= level.getMinY()) {
-            target = groundBelow(level, owner.blockPosition());
-            targetLevel = target != null ? level : null;
+            // Start in the block the owner's body is in, so a farmland or slab they stand
+            // on counts as the ground, then look only a few blocks down.
+            BlockPos start = BlockPos.containing(owner.getX(), owner.getY() + 0.99, owner.getZ());
+            to = landingInColumn(level, start, OPEN_SKY_DIVE);
+            targetLevel = to != null ? level : null;
         }
-        if (target == null) {
+        if (to == null) {
             var respawn = level.getRespawnData();
             ServerLevel spawnLevel = level.getServer().getLevel(respawn.dimension());
             if (spawnLevel != null) {
-                target = groundNear(spawnLevel, respawn.pos());
-                targetLevel = target != null ? spawnLevel : null;
+                to = safeLandingNear(spawnLevel, respawn.pos());
+                targetLevel = to != null ? spawnLevel : null;
             }
         }
-        if (target == null) {
+        if (to == null) {
             ServerLevel overworld = level.getServer().overworld();
             BlockPos spawn = overworld.getRespawnData().pos();
-            target = groundNear(overworld, spawn);
+            to = safeLandingNear(overworld, spawn);
             targetLevel = overworld;
-            if (target == null) {
-                target = spawn; // a world with no ground anywhere near spawn: best effort
+            if (to == null) {
+                to = Vec3.atBottomCenterOf(spawn); // a world with no ground anywhere near spawn: best effort
             }
         }
 
-        Vec3 to = Vec3.atBottomCenterOf(target);
         Wolf landed = wolf;
         if (targetLevel == level) {
             wolf.teleportTo(to.x, to.y, to.z);
@@ -233,39 +240,47 @@ public final class Scooter {
         return true;
     }
 
-    /** The first safe standing spot at or below {@code from} in its column, or null. */
-    private static @Nullable BlockPos groundBelow(ServerLevel level, BlockPos from) {
-        int top = Math.min(from.getY(), ceilingLimit(level));
-        for (int y = top; y > level.getMinY(); y--) {
-            BlockPos pos = new BlockPos(from.getX(), y, from.getZ());
-            if (isSafeStandingSpot(level, pos)) {
-                return pos;
-            }
-        }
-        return null;
-    }
+    /** How many blocks below its top a sky-open column is searched before moving on. */
+    private static final int OPEN_SKY_DIVE = 4;
 
     /**
-     * A safe standing spot at or near {@code spawn}: searched top-down (below any
-     * ceiling) in the spawn column first, then in rings out to {@link #SPAWN_SEARCH_RADIUS}.
+     * Where he would land near {@code center}: the column itself first, then rings out to
+     * {@link #SPAWN_SEARCH_RADIUS}. A sky-open column is searched only
+     * {@link #OPEN_SKY_DIVE} blocks below its top, so a blocked column moves on to the
+     * next one instead of returning a cave; in a ceiling dimension (the Nether) each
+     * column is searched all the way down from below the roof.
      */
-    private static @Nullable BlockPos groundNear(ServerLevel level, BlockPos spawn) {
+    public static @Nullable Vec3 safeLandingNear(ServerLevel level, BlockPos center) {
+        boolean ceiling = level.dimensionType().hasCeiling();
         for (int r = 0; r <= SPAWN_SEARCH_RADIUS; r++) {
             for (int dx = -r; dx <= r; dx++) {
                 for (int dz = -r; dz <= r; dz++) {
                     if (Math.max(Math.abs(dx), Math.abs(dz)) != r) {
                         continue;
                     }
-                    int x = spawn.getX() + dx;
-                    int z = spawn.getZ() + dz;
-                    int top = level.dimensionType().hasCeiling()
-                            ? ceilingLimit(level)
-                            : Math.min(level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z), ceilingLimit(level));
-                    BlockPos found = groundBelow(level, new BlockPos(x, top, z));
+                    int x = center.getX() + dx;
+                    int z = center.getZ() + dz;
+                    int top = ceiling ? ceilingLimit(level)
+                            : level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z);
+                    Vec3 found = landingInColumn(level, new BlockPos(x, top, z),
+                            ceiling ? Integer.MAX_VALUE : OPEN_SKY_DIVE);
                     if (found != null) {
                         return found;
                     }
                 }
+            }
+        }
+        return null;
+    }
+
+    /** The first landing at or below {@code from} (at most {@code depth} blocks down), or null. */
+    private static @Nullable Vec3 landingInColumn(ServerLevel level, BlockPos from, int depth) {
+        int top = Math.min(from.getY(), ceilingLimit(level));
+        int bottom = (int) Math.max(level.getMinY() + 1L, (long) from.getY() - depth);
+        for (int y = top; y >= bottom; y--) {
+            Vec3 landing = landingAt(level, new BlockPos(from.getX(), y, from.getZ()));
+            if (landing != null) {
+                return landing;
             }
         }
         return null;
@@ -278,23 +293,38 @@ public final class Scooter {
                 : level.getMaxY();
     }
 
-    /** Solid ground below, two non-colliding blocks for him, and no lava. */
-    private static boolean isSafeStandingSpot(ServerLevel level, BlockPos feet) {
+    /**
+     * Where he stands if his feet are in the block {@code feet}, or null if that is not
+     * safe. A block shorter than a full block in that space (farmland, a slab, a carpet,
+     * snow) is the ground and he stands on top of it; otherwise the block below must
+     * collide, and he stands on top of its shape. The space above must be clear, and
+     * nothing involved may be lava.
+     */
+    private static @Nullable Vec3 landingAt(ServerLevel level, BlockPos feet) {
+        if (feet.getY() <= level.getMinY() || feet.getY() > level.getMaxY()) {
+            return null;
+        }
+        BlockState feetState = level.getBlockState(feet);
+        if (feetState.getFluidState().is(FluidTags.LAVA) || !isClear(level, feet.above())) {
+            return null;
+        }
+        VoxelShape feetShape = feetState.getCollisionShape(level, feet);
+        if (!feetShape.isEmpty()) {
+            double height = feetShape.max(Direction.Axis.Y);
+            return height < 0.99 ? new Vec3(feet.getX() + 0.5, feet.getY() + height, feet.getZ() + 0.5) : null;
+        }
         BlockPos ground = feet.below();
-        if (ground.getY() < level.getMinY()) {
-            return false;
-        }
         BlockState groundState = level.getBlockState(ground);
-        if (groundState.getCollisionShape(level, ground).isEmpty()) {
-            return false;
+        VoxelShape groundShape = groundState.getCollisionShape(level, ground);
+        if (groundShape.isEmpty() || groundState.getFluidState().is(FluidTags.LAVA)) {
+            return null;
         }
-        for (BlockPos pos : new BlockPos[] {feet, feet.above()}) {
-            BlockState state = level.getBlockState(pos);
-            if (!state.getCollisionShape(level, pos).isEmpty() || state.getFluidState().is(FluidTags.LAVA)) {
-                return false;
-            }
-        }
-        return !groundState.getFluidState().is(FluidTags.LAVA);
+        return new Vec3(feet.getX() + 0.5, ground.getY() + groundShape.max(Direction.Axis.Y), feet.getZ() + 0.5);
+    }
+
+    private static boolean isClear(ServerLevel level, BlockPos pos) {
+        BlockState state = level.getBlockState(pos);
+        return state.getCollisionShape(level, pos).isEmpty() && !state.getFluidState().is(FluidTags.LAVA);
     }
 
     /** Creates Scooter at {@code owner}'s feet, facing the way they face, and adds him to the level. */
