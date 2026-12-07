@@ -1,7 +1,10 @@
 package com.grahamwilliams.gremlins.mixin;
 
 import com.grahamwilliams.gremlins.scooter.Scooter;
+import com.grahamwilliams.gremlins.scooter.ScooterCall;
 import com.grahamwilliams.gremlins.scooter.ScooterChaseGoal;
+import com.grahamwilliams.gremlins.scooter.ScooterComeGoal;
+import com.grahamwilliams.gremlins.scooter.ScooterRecord;
 import com.grahamwilliams.gremlins.scooter.ScooterTrickGoal;
 import com.grahamwilliams.gremlins.scooter.ScooterTricks;
 import net.minecraft.server.level.ServerLevel;
@@ -30,20 +33,28 @@ public abstract class WolfMixin extends TamableAnimal {
         super(type, level);
     }
 
-    /** Adds the trick freeze (top priority) and the chase (just above follow-owner). */
+    /**
+     * Adds the trick freeze (top priority), the run to a caller (above sitting) and the
+     * chase (just above follow-owner).
+     */
     @Inject(method = "registerGoals", at = @At("TAIL"))
     private void gremlins$addPetGoals(CallbackInfo ci) {
         Wolf self = (Wolf) (Object) this;
         this.goalSelector.addGoal(0, new ScooterTrickGoal(self));
+        this.goalSelector.addGoal(1, new ScooterComeGoal(self));
         this.goalSelector.addGoal(5, new ScooterChaseGoal(self));
     }
 
-    /** Ends finished tricks on the server. */
+    /** On the server: ends finished tricks and runs, and keeps the record's position current. */
     @Inject(method = "tick", at = @At("TAIL"))
     private void gremlins$tickPet(CallbackInfo ci) {
         Wolf self = (Wolf) (Object) this;
-        if (!this.level().isClientSide() && Scooter.isScooter(self)) {
+        if (this.level() instanceof ServerLevel level && Scooter.isScooter(self)) {
             ScooterTricks.tick(self);
+            ScooterCall.tick(self);
+            if (this.tickCount % Scooter.RECORD_REFRESH_TICKS == 0) {
+                ScooterRecord.get(level.getServer()).seen(self);
+            }
         }
     }
 
