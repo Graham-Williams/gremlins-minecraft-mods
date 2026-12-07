@@ -53,7 +53,7 @@ public class DogTreatsItem extends Item {
 
     @Override
     public InteractionResult use(Level level, Player player, InteractionHand hand) {
-        if (player.isSpectator()) {
+        if (player.isSpectator() || !player.isAlive()) {
             return InteractionResult.PASS;
         }
         if (!(player instanceof ServerPlayer serverPlayer)) {

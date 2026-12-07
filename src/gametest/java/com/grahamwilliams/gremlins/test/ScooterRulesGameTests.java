@@ -2,6 +2,7 @@ package com.grahamwilliams.gremlins.test;
 
 import static com.grahamwilliams.gremlins.test.ScooterCallGameTests.ARENA_PADDING;
 import static com.grahamwilliams.gremlins.test.ScooterCallGameTests.arena;
+import static com.grahamwilliams.gremlins.test.ScooterCallGameTests.assertNothingSaid;
 import static com.grahamwilliams.gremlins.test.ScooterCallGameTests.assertUntouched;
 import static com.grahamwilliams.gremlins.test.ScooterCallGameTests.canSee;
 import static com.grahamwilliams.gremlins.test.ScooterCallGameTests.entityEvents;
@@ -116,6 +117,7 @@ public class ScooterRulesGameTests {
             helper.assertValueEqual(rattles(sounds(packets)).size(), 1, "rattles from a stranger's bag");
             helper.assertValueEqual(sounds(packets).size(), 1, "sounds from a stranger's bag");
             helper.assertValueEqual(entityEvents(packets).size(), 0, "hearts for a stranger's bag");
+            assertNothingSaid(helper, packets, "a stranger's bag");
             helper.assertTrue(player.getCooldowns().isOnCooldown(bag), "a stranger's bag did not cool down");
             helper.assertValueEqual(ScooterCall.call(player, record), Outcome.NOTHING, "outcome of a stranger's call");
             helper.assertValueEqual(ScooterCall.call(player, scooter, record), Outcome.NOTHING,
@@ -125,8 +127,9 @@ public class ScooterRulesGameTests {
                 ScooterTricks.onChat(player, phrase, record);
                 assertTrick(helper, scooter, Trick.NONE, "'" + phrase + "' from a stranger");
             }
-            helper.assertValueEqual(drainPackets(player).stream().filter(ClientboundSoundPacket.class::isInstance).count(),
-                    0L, "sounds a stranger heard for a call, a yell and tricks");
+            List<Object> ignored = drainPackets(player);
+            helper.assertValueEqual(sounds(ignored).size(), 0, "sounds a stranger heard for a call, a yell and tricks");
+            assertNothingSaid(helper, ignored, "a stranger's call, yell and tricks");
             helper.assertFalse(player.hasAttached(Scooter.LAST_COMMAND_TICK), "a stranger's chat started a cooldown");
             helper.assertFalse(scooter.hasAttached(Scooter.COMING), "he set off for a stranger");
             helper.assertTrue(scooter.position().equals(at) && scooter.isOrderedToSit() && scooter.isInSittingPose(),
@@ -136,7 +139,9 @@ public class ScooterRulesGameTests {
         Vec3 near = stranger.position();
         stranger.snapTo(near.x, near.y, near.z + 5.0, 0.0F, 0.0F);
         helper.assertTrue(stranger.distanceTo(scooter) > ScooterCall.NEAR_RANGE, "control: the stranger did not step away");
+        drainPackets(stranger);
         DogTreatsItem.shake(stranger, bag, record, none);
+        assertNothingSaid(helper, drainPackets(stranger), "a stranger's bag from afar");
         helper.assertFalse(scooter.hasAttached(Scooter.COMING), "he set off for a stranger's bag");
         helper.assertValueEqual(none.asked, 0, "wolves asked for while he exists");
 
@@ -665,7 +670,11 @@ public class ScooterRulesGameTests {
         });
     }
 
-    /** A yell never summons a Scooter that does not exist, and a plain wolf does not answer to the name. */
+    /**
+     * A yell never summons a Scooter that does not exist, and a plain wolf does not
+     * answer to the name. Before he exists his name and his tricks get no answer of any
+     * kind: no sound, no message and no cooldown.
+     */
     @GameTest(padding = PADDING)
     public void aYellNeverSummonsAndPlainWolvesDoNotAnswer(GameTestHelper helper) {
         floor(helper);
@@ -674,10 +683,14 @@ public class ScooterRulesGameTests {
         Wolf plain = sittingWolf(helper, speaker, new Vec3(1.5, 1.0, 6.5));
         Vec3 plainAt = plain.position();
         drainPackets(speaker);
-        ScooterTricks.onChat(speaker, yell(16), record);
+        for (String message : List.of(yell(16), "Scooter!", "scooter, roll over", "speak", "bang bang")) {
+            ScooterTricks.onChat(speaker, message, record);
+        }
         helper.assertFalse(record.exists(), "a yell recorded a dog");
         helper.assertTrue(record.fetch() == null, "a yell started a fetch for a dog that does not exist");
-        helper.assertValueEqual(soundPackets(speaker).size(), 0, "sounds for a yell with no dog");
+        List<Object> packets = drainPackets(speaker);
+        helper.assertValueEqual(sounds(packets).size(), 0, "sounds for a yell with no dog");
+        assertNothingSaid(helper, packets, "a yell and tricks with no dog");
         helper.assertFalse(speaker.hasAttached(Scooter.LAST_COMMAND_TICK), "a yell with no dog started the cooldown");
         helper.assertValueEqual(helper.getLevel().getEntitiesOfClass(Wolf.class, speaker.getBoundingBox().inflate(8.0),
                 Scooter::isScooter).size(), 0, "Scooters near the speaker after a yell with no dog");

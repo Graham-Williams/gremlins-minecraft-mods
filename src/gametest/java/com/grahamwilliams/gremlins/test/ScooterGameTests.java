@@ -45,6 +45,8 @@ import com.grahamwilliams.gremlins.scooter.ScooterTricks;
 import java.util.ArrayList;
 import java.util.List;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
+import net.fabricmc.loader.api.FabricLoader;
+import net.fabricmc.loader.api.metadata.ModMetadata;
 import net.minecraft.commands.CommandSource;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.core.BlockPos;
@@ -58,6 +60,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.permissions.PermissionSet;
+import net.minecraft.server.players.NameAndId;
 import net.minecraft.util.ProblemReporter;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
@@ -191,23 +194,50 @@ public class ScooterGameTests {
             // operator and watch its packets (the command's own source is the capture).
             level.getServer().getPlayerList().op(recipient.nameAndId());
             systemMessagesReceived(recipient); // drain
-            String name = recipient.getName().getString();
+            // Friends are named: a player the server knows who is not online can be one.
+            // (A name, too, so the checks without permissions test the command, not a selector.)
+            NameAndId known = new NameAndId(UUID.randomUUID(), "Biscuit");
+            level.getServer().services().nameToIdCache().add(known);
+            String name = known.name();
+            String friend = "gremlins gift friend " + name;
+            String unfriend = "gremlins gift unfriend " + name;
             CommandSourceStack nobody = capture(level, new ArrayList<>())
                     .withEntity(recipient).withPermission(PermissionSet.NO_PERMISSIONS);
-            // @s, not a name: see above.
-            level.getServer().getCommands().performPrefixedCommand(nobody, "gremlins gift friend @s");
+            level.getServer().getCommands().performPrefixedCommand(nobody, friend);
             helper.assertValueEqual(record.friends(), Set.of(), "friends added by a source with no permissions");
-            level.getServer().getCommands().performPrefixedCommand(op, "gremlins gift friend @s");
-            helper.assertValueEqual(record.friends(), Set.of(recipient.getUUID()), "friends after the friend command");
-            level.getServer().getCommands().performPrefixedCommand(op, "gremlins gift friend @s");
-            level.getServer().getCommands().performPrefixedCommand(nobody, "gremlins gift unfriend @s");
-            helper.assertValueEqual(record.friends(), Set.of(recipient.getUUID()),
+            level.getServer().getCommands().performPrefixedCommand(op, friend);
+            helper.assertValueEqual(record.friends(), Set.of(known.id()), "friends after the friend command");
+            level.getServer().getCommands().performPrefixedCommand(op, friend);
+            level.getServer().getCommands().performPrefixedCommand(nobody, unfriend);
+            helper.assertValueEqual(record.friends(), Set.of(known.id()),
                     "friends after an unfriend by a source with no permissions");
-            level.getServer().getCommands().performPrefixedCommand(op, "gremlins gift unfriend @s");
+            level.getServer().getCommands().performPrefixedCommand(op, unfriend);
             helper.assertValueEqual(record.friends(), Set.of(), "friends after the unfriend command");
-            level.getServer().getCommands().performPrefixedCommand(op, "gremlins gift unfriend @s");
+            level.getServer().getCommands().performPrefixedCommand(op, unfriend);
             helper.assertValueEqual(output, List.of(ScooterCommand.FRIEND_ADDED + name, ScooterCommand.FRIEND_ALREADY + name,
                     ScooterCommand.FRIEND_REMOVED + name, ScooterCommand.FRIEND_NOT + name), "friend and unfriend output");
+            output.clear();
+
+            // A selector that finds one player names that player; one that finds several is
+            // refused, and changes nothing.
+            CommandSourceStack beside = op.withPosition(recipient.position());
+            level.getServer().getCommands().performPrefixedCommand(beside, "gremlins gift friend @p");
+            helper.assertValueEqual(record.friends(), Set.of(recipient.getUUID()), "friends after 'friend @p'");
+            helper.assertValueEqual(systemMessagesReceived(recipient), 0, "admin broadcasts another operator saw so far");
+            ServerPlayer another = helper.makeMockServerPlayerInLevel();
+            helper.assertValueEqual(systemMessagesReceived(recipient), 1, "control: the message that a player joined");
+            try {
+                level.getServer().getCommands().performPrefixedCommand(op, "gremlins gift friend @a");
+                level.getServer().getCommands().performPrefixedCommand(op, "gremlins gift unfriend @a");
+            } finally {
+                level.getServer().getPlayerList().remove(another);
+            }
+            helper.assertValueEqual(record.friends(), Set.of(recipient.getUUID()), "friends after naming several players");
+            level.getServer().getCommands().performPrefixedCommand(beside, "gremlins gift unfriend @p");
+            helper.assertValueEqual(record.friends(), Set.of(), "friends after 'unfriend @p'");
+            String online = recipient.getName().getString();
+            helper.assertValueEqual(output, List.of(ScooterCommand.FRIEND_ADDED + online, ScooterCommand.ONE_PLAYER,
+                    ScooterCommand.ONE_PLAYER, ScooterCommand.FRIEND_REMOVED + online), "output for selectors");
             output.clear();
 
             helper.assertTrue(Scooter.state(scooter).hat(), "control: a summoned Scooter has no hat");
@@ -221,7 +251,7 @@ public class ScooterGameTests {
             output.clear();
 
             // Reset starts over: the record, his friends, and the dog himself.
-            level.getServer().getCommands().performPrefixedCommand(op, "gremlins gift friend @s");
+            level.getServer().getCommands().performPrefixedCommand(op, friend);
             output.clear();
             level.getServer().getCommands().performPrefixedCommand(op, "gremlins gift reset");
             helper.assertValueEqual(output, List.of(ScooterCommand.RESET_DONE), "reset output");
@@ -232,8 +262,8 @@ public class ScooterGameTests {
             output.clear();
 
             // With nothing recorded, friend and hat fail cleanly.
-            level.getServer().getCommands().performPrefixedCommand(op, "gremlins gift friend @s");
-            level.getServer().getCommands().performPrefixedCommand(op, "gremlins gift unfriend @s");
+            level.getServer().getCommands().performPrefixedCommand(op, friend);
+            level.getServer().getCommands().performPrefixedCommand(op, unfriend);
             level.getServer().getCommands().performPrefixedCommand(op, "gremlins gift hat on");
             helper.assertValueEqual(output, List.of(ScooterCommand.NO_RECORD, ScooterCommand.NO_RECORD,
                     ScooterCommand.NO_RECORD), "friend, unfriend and hat output with nothing recorded");
@@ -247,7 +277,7 @@ public class ScooterGameTests {
             record.set(away);
             level.getServer().getCommands().performPrefixedCommand(op, "gremlins gift hat off");
             helper.assertTrue(Scooter.state(away).hat(), "the hat of a dog that is not loaded changed");
-            level.getServer().getCommands().performPrefixedCommand(op, "gremlins gift friend @s");
+            level.getServer().getCommands().performPrefixedCommand(op, friend);
             level.getServer().getCommands().performPrefixedCommand(op, "gremlins gift reset");
             helper.assertValueEqual(output, List.of(ScooterCommand.NOT_LOADED, ScooterCommand.FRIEND_ADDED + name,
                     ScooterCommand.RESET_DONE), "hat, friend and reset output while he is not loaded");
@@ -259,8 +289,8 @@ public class ScooterGameTests {
             helper.assertTrue(away.isRemoved(), "the retired dog was not removed");
             helper.assertValueEqual(record.retired(), Set.of(), "retired UUIDs once he was removed");
             for (String feedback : List.of(ScooterCommand.FRIEND_ADDED, ScooterCommand.FRIEND_ALREADY,
-                    ScooterCommand.FRIEND_REMOVED, ScooterCommand.FRIEND_NOT, ScooterCommand.HAT_ON, ScooterCommand.HAT_OFF,
-                    ScooterCommand.NO_RECORD, ScooterCommand.NOT_LOADED)) {
+                    ScooterCommand.FRIEND_REMOVED, ScooterCommand.FRIEND_NOT, ScooterCommand.ONE_PLAYER,
+                    ScooterCommand.HAT_ON, ScooterCommand.HAT_OFF, ScooterCommand.NO_RECORD, ScooterCommand.NOT_LOADED)) {
                 helper.assertFalse(feedback.toLowerCase(java.util.Locale.ROOT).contains("scooter"),
                         "command feedback names him: " + feedback);
             }
@@ -1213,6 +1243,22 @@ public class ScooterGameTests {
     }
 
     // ------------------------------------------------------------- secrecy
+
+    /**
+     * What a mod list shows of the mod (its name, description and links) neither names
+     * him nor leads anywhere that does: there are no contact links at all, since the
+     * project's pages describe him.
+     */
+    @GameTest
+    public void theModsOwnDescriptionNeverNamesHimOrLinksAnywhere(GameTestHelper helper) {
+        ModMetadata metadata = FabricLoader.getInstance().getModContainer(Gremlins.MOD_ID).orElseThrow().getMetadata();
+        helper.assertFalse(metadata.getDescription().isBlank(), "control: the mod has no description");
+        for (String shown : List.of(metadata.getId(), metadata.getName(), metadata.getDescription())) {
+            helper.assertFalse(shown.toLowerCase(java.util.Locale.ROOT).contains("scooter"), "the mod's metadata names him: " + shown);
+        }
+        helper.assertValueEqual(metadata.getContact().asMap(), Map.of(), "the mod's contact links");
+        helper.succeed();
+    }
 
     /**
      * No ID the module registers, syncs or saves names him: a client missing the mod

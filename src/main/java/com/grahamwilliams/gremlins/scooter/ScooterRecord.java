@@ -69,6 +69,8 @@ public final class ScooterRecord extends SavedData {
     private final Set<UUID> retired;
     /** Not saved: it lives and dies with this server, like the ticket it waits on. */
     private @Nullable Fetch fetch;
+    /** Not saved: server tick count before which no new fetch is started. */
+    private int fetchesRestUntil;
     /** Not saved: retired wolves that have loaded and are removed at the end of the tick. */
     private final List<Wolf> leaving = new ArrayList<>();
 
@@ -129,13 +131,17 @@ public final class ScooterRecord extends SavedData {
         }
     }
 
-    /** Forgets him: his UUID, owner, position and friends, and any call waiting for him. The retired list is kept. */
+    /**
+     * Forgets him: his UUID, owner, position and friends, any call waiting for him and
+     * the rest from fetching. The retired list is kept.
+     */
     public void clear() {
         scooter = Optional.empty();
         owner = Optional.empty();
         lastSeen = Optional.empty();
         friends.clear();
         fetch = null;
+        fetchesRestUntil = 0;
         setDirty();
     }
 
@@ -219,6 +225,15 @@ public final class ScooterRecord extends SavedData {
 
     void setFetch(@Nullable Fetch fetch) {
         this.fetch = fetch;
+    }
+
+    /** Server tick count before which a call to him while he is unloaded loads nothing (see {@code ScooterCall}). */
+    public int fetchesRestUntil() {
+        return fetchesRestUntil;
+    }
+
+    void restFetches(int untilTick) {
+        this.fetchesRestUntil = untilTick;
     }
 
     private static GlobalPos positionOf(Wolf wolf) {

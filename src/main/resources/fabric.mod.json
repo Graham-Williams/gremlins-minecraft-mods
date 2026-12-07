@@ -7,10 +7,6 @@
   "authors": [
     "Graham Williams"
   ],
-  "contact": {
-    "homepage": "https://github.com/Graham-Williams/gremlins-minecraft-mods",
-    "sources": "https://github.com/Graham-Williams/gremlins-minecraft-mods"
-  },
   "license": "MIT",
   "environment": "*",
   "entrypoints": {

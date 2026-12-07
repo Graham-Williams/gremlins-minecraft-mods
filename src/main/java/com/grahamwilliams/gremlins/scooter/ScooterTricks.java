@@ -141,7 +141,7 @@ public final class ScooterTricks {
      * from them: towards him, or (null: he is in another dimension) from any direction,
      * and quieter.
      */
-    private static void faintBark(ServerPlayer speaker, @Nullable Vec3 direction) {
+    static void faintBark(ServerPlayer speaker, @Nullable Vec3 direction) {
         float volume = FAINT_BARK_VOLUME;
         if (direction == null) {
             float angle = speaker.getRandom().nextFloat() * Mth.TWO_PI;
@@ -164,11 +164,11 @@ public final class ScooterTricks {
     /**
      * Applies a chat message: as a trick, to every Scooter within {@link #RANGE} of the
      * speaker who listens to them; if no trick came of it, as a yell of his name.
-     * Spectators are ignored, and each speaker is limited to one message he acted on
-     * per {@link #SPEAKER_COOLDOWN_TICKS}.
+     * Spectators and the dead are ignored, and each speaker is limited to one message he
+     * acted on per {@link #SPEAKER_COOLDOWN_TICKS}.
      */
     public static void onChat(ServerPlayer speaker, String message, ScooterRecord record) {
-        if (speaker.isSpectator()) {
+        if (speaker.isSpectator() || !speaker.isAlive()) {
             return;
         }
         int now = speaker.level().getServer().getTickCount();

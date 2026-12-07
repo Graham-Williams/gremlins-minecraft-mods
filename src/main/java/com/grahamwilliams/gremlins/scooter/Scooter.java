@@ -107,11 +107,13 @@ public final class Scooter {
             AttachmentRegistry.create(Gremlins.id("command_cooldown"));
 
     /**
-     * On Scooter: the player he is running to ({@link ScooterCall}). Not saved and not
-     * synced: a run does not outlive his chunk or the server.
+     * On Scooter: the run he is on to a player who called him ({@link ScooterCall}). Not
+     * synced. Saved with him, but only so that a run cut short by a save or an unload can
+     * be undone as he loads ({@link ScooterCall#abandon}): a run never outlives his chunk
+     * or the server.
      */
     public static final AttachmentType<ScooterCall.Coming> COMING =
-            AttachmentRegistry.create(Gremlins.id("pet_call"));
+            AttachmentRegistry.createPersistent(Gremlins.id("pet_call"), ScooterCall.Coming.CODEC);
 
     /**
      * On a player: server tick count at which the treat bag they shook rattles a second
@@ -151,8 +153,10 @@ public final class Scooter {
             ScooterCall.tickFetch(server, record);
             record.removeLeaving();
         });
+        // A run does not outlive his chunk or the server: one he was saved with is dropped as he loads.
         ServerEntityEvents.ENTITY_LOAD.register((entity, level) -> {
             if (entity instanceof Wolf wolf && isScooter(wolf)) {
+                ScooterCall.abandon(wolf);
                 ScooterRecord.get(level.getServer()).loaded(wolf);
             }
         });
@@ -312,9 +316,17 @@ public final class Scooter {
         Wolf landed = wolf;
         if (targetLevel == wolf.level()) {
             wolf.teleportTo(to.x, to.y, to.z);
-        } else if (wolf.teleport(new TeleportTransition(targetLevel, to, Vec3.ZERO, wolf.getYRot(), wolf.getXRot(),
-                TeleportTransition.DO_NOTHING)) instanceof Wolf moved) {
-            landed = moved;
+        } else {
+            if (wolf.teleport(new TeleportTransition(targetLevel, to, Vec3.ZERO, wolf.getYRot(), wolf.getXRot(),
+                    TeleportTransition.DO_NOTHING)) instanceof Wolf moved) {
+                landed = moved;
+            }
+            // Vanilla removes the old entity before the new level takes the copy, and does not
+            // say if it refused it (its UUID is already known there): he would be gone, silently.
+            if (targetLevel.getEntity(landed.getUUID()) != landed) {
+                Gremlins.LOGGER.warn("[Gremlins] the recorded pet could not be placed in {}; he may no longer be in the world",
+                        targetLevel.dimension().identifier());
+            }
         }
         if (wasLeashed) {
             ItemEntity lead = new ItemEntity(landed.level(), to.x, to.y + 0.5, to.z, new ItemStack(Items.LEAD));

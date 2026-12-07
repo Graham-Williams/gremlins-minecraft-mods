@@ -1,9 +1,12 @@
 package com.grahamwilliams.gremlins.scooter;
 
 import com.grahamwilliams.gremlins.Gremlins;
+import com.mojang.serialization.Codec;
+import com.mojang.serialization.codecs.RecordCodecBuilder;
 import java.util.UUID;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.GlobalPos;
+import net.minecraft.core.UUIDUtil;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -33,7 +36,8 @@ import org.jspecify.annotations.Nullable;
  * <p>A call to a Scooter who is loaded is settled at once: he runs from where he is, or
  * is first moved to a spot near the caller and runs the rest. A call to a Scooter whose
  * chunk is not loaded puts a chunk ticket on his last known position and waits for him
- * to appear ({@link #tickFetch}). The run itself is {@link ScooterComeGoal}; his happy
+ * to appear ({@link #tickFetch}); a fetch that does not bring him is not tried again for
+ * {@link #FETCH_COOLDOWN_TICKS}. The run itself is {@link ScooterComeGoal}; his happy
  * barking on the way and how the run ends are decided here ({@link #tick}), so they are
  * the same whatever his AI is doing.
  */
@@ -70,6 +74,14 @@ public final class ScooterCall {
     public static final TicketType FETCH_TICKET = TicketType.PORTAL;
     /** Chunks round his last known position that the ticket makes entity-accessible. */
     public static final int FETCH_TICKET_RADIUS = 3;
+    /**
+     * After a fetch that did not end with him coming (he never appeared, or he was found
+     * on a lead), no chunk is loaded for another call for this long: the caller only
+     * hears a faint bark. Otherwise a dog tied up somewhere could be used to keep that
+     * place loaded by shaking a bag anywhere, and a stale position would load a chunk
+     * and log a warning on every call.
+     */
+    public static final int FETCH_COOLDOWN_TICKS = 2 * 60 * 20;
     /** Pitch of the happy bark he gives for a treat, and the middle pitch of his barks on a run. */
     public static final float HAPPY_BARK_PITCH = 1.3F;
     /** On a run each bark's pitch is within half of this either side of {@link #HAPPY_BARK_PITCH}. */
@@ -90,20 +102,31 @@ public final class ScooterCall {
      * @param deadline      level game time at which the run times out
      * @param sitOnArrival  whether he sits when he gets there
      * @param nextBark      level game time of his next happy bark on the way
+     * @param wasSitting    whether he was under a sit order when he was called
      */
-    public record Coming(UUID caller, long deadline, boolean sitOnArrival, long nextBark) {
+    public record Coming(UUID caller, long deadline, boolean sitOnArrival, long nextBark, boolean wasSitting) {
+        /** Saved with him only so that a run cut short by a save or an unload can be put right when he loads. */
+        public static final Codec<Coming> CODEC = RecordCodecBuilder.create(instance -> instance.group(
+                UUIDUtil.CODEC.fieldOf("caller").forGetter(Coming::caller),
+                Codec.LONG.fieldOf("deadline").forGetter(Coming::deadline),
+                Codec.BOOL.fieldOf("sit").forGetter(Coming::sitOnArrival),
+                Codec.LONG.fieldOf("next_bark").forGetter(Coming::nextBark),
+                Codec.BOOL.fieldOf("was_sitting").forGetter(Coming::wasSitting)
+        ).apply(instance, Coming::new));
     }
 
     /** What a call did. */
     public enum Outcome {
         /** No Scooter to call, he does not listen to the caller, or he ignored it (mid flop or roll). */
         NOTHING,
-        /** He stayed where he is (on a lead, or riding something) and barked once. */
+        /** He stayed where he is (on a lead) and barked once. */
         BARKED,
         /** He is running to the caller. */
         COMING,
         /** His chunk is being loaded; the call goes on when he appears. */
-        FETCHING
+        FETCHING,
+        /** He is not loaded and was not fetched (see {@link #FETCH_COOLDOWN_TICKS}); the caller heard a faint bark. */
+        FAINT_BARK
     }
 
     // ---------------------------------------------------------------- summon
@@ -121,7 +144,7 @@ public final class ScooterCall {
             return null;
         }
         record.set(scooter);
-        come(scooter, owner, true);
+        come(scooter, owner, true, null, true);
         return scooter;
     }
 
@@ -153,10 +176,11 @@ public final class ScooterCall {
     /**
      * Calls the recorded Scooter to {@code caller}, if he listens to them. If he is not
      * loaded, his last known chunk is loaded and the call goes on when he appears; a call
-     * made while another is waiting only changes who he will go to.
+     * made while another is waiting only changes who he will go to. A dead or spectating
+     * caller is ignored.
      */
     public static Outcome call(ServerPlayer caller, ScooterRecord record) {
-        if (!record.exists()) {
+        if (!record.exists() || !canCall(caller)) {
             return Outcome.NOTHING;
         }
         MinecraftServer server = caller.level().getServer();
@@ -167,27 +191,40 @@ public final class ScooterCall {
         if (wolf != null) {
             return call(caller, wolf, record);
         }
-        return startFetch(server, caller, record) ? Outcome.FETCHING : Outcome.NOTHING;
+        return startFetch(server, caller, record);
+    }
+
+    /** A caller he could go to: alive and not spectating. */
+    private static boolean canCall(Player caller) {
+        return caller.isAlive() && !caller.isSpectator();
     }
 
     /**
-     * Calls a loaded Scooter to {@code caller}. In order: someone he does not listen to
-     * is ignored; so is anyone mid flop or roll; on a lead or riding something he stays
-     * and barks once; within {@link #RUN_RANGE} in the caller's dimension he runs from
-     * where he is; otherwise he is moved to a spot near the caller and runs the rest. He
-     * ends up standing by his owner, or sitting by a friend (or vanilla's follow would
-     * take him straight back).
+     * Calls a loaded Scooter to {@code caller}. In order: a dead or spectating caller, or
+     * one he does not listen to, is ignored; so is anyone mid flop or roll; on a lead he
+     * stays and barks once (only his owner can put him on one); riding something, he
+     * gets off (anyone can push him into a boat); then within {@link #RUN_RANGE} in the
+     * caller's dimension he runs from where he is, and otherwise he is moved to a spot
+     * near the caller and runs the rest. He ends up standing by his owner, or sitting by
+     * a friend (or vanilla's follow would take him straight back).
      */
     public static Outcome call(ServerPlayer caller, Wolf wolf, ScooterRecord record) {
-        if (!listensTo(caller, wolf, record) || Scooter.state(wolf).isBusy(wolf.level().getGameTime())) {
+        if (!canCall(caller) || !listensTo(caller, wolf, record)
+                || Scooter.state(wolf).isBusy(wolf.level().getGameTime())) {
             return Outcome.NOTHING;
         }
-        if (wolf.isLeashed() || wolf.isPassenger()) {
+        if (wolf.isLeashed()) {
             ScooterTricks.bark(wolf);
             return Outcome.BARKED;
         }
+        if (wolf.isPassenger()) {
+            wolf.stopRiding();
+        }
+        // Read before he is moved: across dimensions he is a new entity, which starts with no run.
+        Coming already = wolf.getAttached(Scooter.COMING);
         Wolf runner = wolf;
-        if (wolf.level() != caller.level() || wolf.distanceTo(caller) > RUN_RANGE) {
+        boolean moved = wolf.level() != caller.level() || wolf.distanceTo(caller) > RUN_RANGE;
+        if (moved) {
             Vec3 spot = spotNear(caller);
             runner = Scooter.relocate(wolf, caller.level(), spot);
             float yRot = yRotToward(spot, caller);
@@ -196,24 +233,47 @@ public final class ScooterCall {
             runner.setYBodyRot(yRot);
             record.seen(runner);
         }
-        come(runner, caller, !runner.isOwnedBy(caller));
+        come(runner, caller, !runner.isOwnedBy(caller), already, moved);
         return Outcome.COMING;
     }
 
     /**
      * Sets him running to {@code caller}, with the first of his happy barks; a sit order
-     * (and so lying down) is lifted. A run to the same caller that was going to end in a
-     * sit still does: shaking the bag again while he runs over from his first summons
-     * must not leave him standing.
+     * (and so lying down) is lifted, and remembered. {@code already} is the run he was
+     * on when he was called, if any, and {@code moved} whether this call put him
+     * somewhere new. The same caller calling again mid-run changes little:
+     *
+     * <ul>
+     *   <li>a run that was going to end in a sit still does (shaking the bag again while
+     *       he runs over from his first summons must not leave him standing);</li>
+     *   <li>unless he was moved, the run keeps its deadline, so a dog who cannot get
+     *       there still hops over on time however often he is called.</li>
+     * </ul>
      */
-    private static void come(Wolf wolf, ServerPlayer caller, boolean sitOnArrival) {
-        Coming already = wolf.getAttached(Scooter.COMING);
-        boolean sit = sitOnArrival
-                || already != null && already.sitOnArrival() && already.caller().equals(caller.getUUID());
+    private static void come(Wolf wolf, ServerPlayer caller, boolean sitOnArrival, @Nullable Coming already,
+                             boolean moved) {
+        boolean sameCaller = already != null && already.caller().equals(caller.getUUID());
+        boolean sit = sitOnArrival || sameCaller && already.sitOnArrival();
+        boolean wasSitting = already != null ? already.wasSitting() : wolf.isOrderedToSit();
+        long now = wolf.level().getGameTime();
+        long deadline = sameCaller && !moved ? already.deadline() : now + COME_TIMEOUT_TICKS;
         wolf.setOrderedToSit(false);
         wolf.setInSittingPose(false);
-        long now = wolf.level().getGameTime();
-        wolf.setAttached(Scooter.COMING, new Coming(caller.getUUID(), now + COME_TIMEOUT_TICKS, sit, runBark(wolf, now)));
+        wolf.setAttached(Scooter.COMING, new Coming(caller.getUUID(), deadline, sit, runBark(wolf, now), wasSitting));
+    }
+
+    /**
+     * Drops the run he is on, if any, and leaves him as he should be without it: sitting,
+     * if he was sitting when he was called or the run was going to end in a sit. Used
+     * when a run cannot go on, and when he loads with a run still on him (he was saved
+     * or unloaded mid-run): a run does not outlive his chunk or the server.
+     */
+    public static void abandon(Wolf wolf) {
+        Coming coming = wolf.removeAttached(Scooter.COMING);
+        if (coming != null && (coming.wasSitting() || coming.sitOnArrival())) {
+            wolf.setOrderedToSit(true);
+            wolf.setInSittingPose(true);
+        }
     }
 
     /** One happy bark; returns the game time of the next. */
@@ -238,13 +298,14 @@ public final class ScooterCall {
             return null;
         }
         Player caller = wolf.level().getPlayerByUUID(coming.caller());
-        return caller != null && caller.isAlive() && !caller.isSpectator() ? caller : null;
+        return caller != null && canCall(caller) ? caller : null;
     }
 
     /**
-     * Server tick for a Scooter who has been called. The run stops quietly if the caller
-     * is gone (logged out, dead, another dimension, spectating) or something else has
-     * taken him over (a sit order, a lead, a vehicle). Until then he barks happily every
+     * Server tick for a Scooter who has been called. The run is abandoned
+     * ({@link #abandon}) if the caller is gone (logged out, dead, another dimension,
+     * spectating) or something else has taken him over (a sit order, a lead, a vehicle).
+     * Until then he barks happily every
      * {@link #RUN_BARK_MIN_TICKS} to {@link #RUN_BARK_MAX_TICKS} ticks. It ends by
      * arriving, or after {@link #COME_TIMEOUT_TICKS} with a hop to safe ground beside the
      * caller; either way he then sits if the call asked for it. A flop or roll only
@@ -257,7 +318,7 @@ public final class ScooterCall {
         }
         Player caller = target(wolf);
         if (caller == null) {
-            wolf.removeAttached(Scooter.COMING);
+            abandon(wolf);
             return;
         }
         long now = wolf.level().getGameTime();
@@ -267,8 +328,8 @@ public final class ScooterCall {
         boolean arrived = wolf.distanceTo(caller) <= ARRIVE_DISTANCE;
         if (!arrived && now < coming.deadline()) {
             if (now >= coming.nextBark()) {
-                wolf.setAttached(Scooter.COMING,
-                        new Coming(coming.caller(), coming.deadline(), coming.sitOnArrival(), runBark(wolf, now)));
+                wolf.setAttached(Scooter.COMING, new Coming(coming.caller(), coming.deadline(),
+                        coming.sitOnArrival(), runBark(wolf, now), coming.wasSitting()));
             }
             return;
         }
@@ -379,24 +440,42 @@ public final class ScooterCall {
     // ----------------------------------------------------------------- fetch
 
     /**
-     * Starts (or retargets) the wait for an unloaded Scooter. False if there is nowhere
-     * to look: no last known position, or a dimension that no longer exists.
+     * Starts (or retargets) the wait for an unloaded Scooter. While fetches are resting
+     * ({@link #FETCH_COOLDOWN_TICKS}), or with nowhere to look (no last known position,
+     * or a dimension that no longer exists), nothing is loaded and the caller hears a
+     * faint bark instead.
      */
-    private static boolean startFetch(MinecraftServer server, ServerPlayer caller, ScooterRecord record) {
+    private static Outcome startFetch(MinecraftServer server, ServerPlayer caller, ScooterRecord record) {
         ScooterRecord.Fetch pending = record.fetch();
         if (pending != null) {
             record.setFetch(new ScooterRecord.Fetch(caller.getUUID(), pending.at(), pending.deadline()));
-            return true;
+            return Outcome.FETCHING;
         }
         GlobalPos at = record.lastSeen().orElse(null);
+        if (server.getTickCount() < record.fetchesRestUntil()) {
+            faintBark(caller, at);
+            return Outcome.FAINT_BARK;
+        }
         ServerLevel level = at == null ? null : server.getLevel(at.dimension());
         if (level == null) {
             Gremlins.LOGGER.warn("[Gremlins] the recorded pet has no known position; call dropped");
-            return false;
+            record.restFetches(server.getTickCount() + FETCH_COOLDOWN_TICKS);
+            faintBark(caller, null);
+            return Outcome.FAINT_BARK;
         }
         level.getChunkSource().addTicketWithRadius(FETCH_TICKET, ChunkPos.containing(at.pos()), FETCH_TICKET_RADIUS);
         record.setFetch(new ScooterRecord.Fetch(caller.getUUID(), at, server.getTickCount() + FETCH_TIMEOUT_TICKS));
-        return true;
+        return Outcome.FETCHING;
+    }
+
+    /** The faint bark a caller hears instead of a fetch: from where he was last seen, if that is in their dimension. */
+    private static void faintBark(ServerPlayer caller, @Nullable GlobalPos at) {
+        Vec3 direction = null;
+        if (at != null && at.dimension().equals(caller.level().dimension())) {
+            direction = new Vec3(at.pos().getX() + 0.5 - caller.getX(), 0.0, at.pos().getZ() + 0.5 - caller.getZ())
+                    .normalize();
+        }
+        ScooterTricks.faintBark(caller, direction);
     }
 
     /**
@@ -404,7 +483,10 @@ public final class ScooterCall {
      * load some ticks after their chunk does, so this polls until he appears, then calls
      * him as if he had been loaded all along. If he has not appeared by the deadline the
      * call is dropped with one warning; nothing is respawned and the record is kept. The
-     * ticket runs out by itself in every case.
+     * ticket runs out by itself in every case. A fetch that does not end with him on his
+     * way to the caller (he never appeared, he is on a lead, the caller has gone) rests
+     * fetches for {@link #FETCH_COOLDOWN_TICKS}, so the warning is logged at most once
+     * in that time.
      */
     public static void tickFetch(MinecraftServer server, ScooterRecord record) {
         ScooterRecord.Fetch fetch = record.fetch();
@@ -412,16 +494,22 @@ public final class ScooterCall {
             return;
         }
         Wolf wolf = find(server, record);
+        if (wolf == null && server.getTickCount() < fetch.deadline()) {
+            return;
+        }
+        record.setFetch(null);
+        Outcome outcome = Outcome.NOTHING;
         if (wolf != null) {
-            record.setFetch(null);
             ServerPlayer caller = server.getPlayerList().getPlayer(fetch.caller());
-            if (caller != null && caller.isAlive() && !caller.isSpectator()) {
-                call(caller, wolf, record);
+            if (caller != null) {
+                outcome = call(caller, wolf, record);
             }
-        } else if (server.getTickCount() >= fetch.deadline()) {
-            record.setFetch(null);
+        } else {
             Gremlins.LOGGER.warn("[Gremlins] the recorded pet did not load at {} in {}; call dropped",
                     fetch.at().pos().toShortString(), fetch.at().dimension().identifier());
+        }
+        if (outcome != Outcome.COMING) {
+            record.restFetches(server.getTickCount() + FETCH_COOLDOWN_TICKS);
         }
     }
 }

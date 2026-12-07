@@ -12,6 +12,7 @@ import static com.grahamwilliams.gremlins.test.ScooterGameTests.reset;
 import static com.grahamwilliams.gremlins.test.ScooterGameTests.tameWolf;
 
 import com.google.gson.JsonObject;
+import com.grahamwilliams.gremlins.Gremlins;
 import com.google.gson.JsonParser;
 import com.grahamwilliams.gremlins.scooter.DogTreatsItem;
 import com.grahamwilliams.gremlins.scooter.Scooter;
@@ -33,22 +34,33 @@ import java.util.function.Supplier;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.GlobalPos;
+import net.minecraft.core.UUIDUtil;
 import net.minecraft.core.component.DataComponents;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.NbtOps;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.game.ClientboundBundlePacket;
+import net.minecraft.network.protocol.game.ClientboundDisguisedChatPacket;
 import net.minecraft.network.protocol.game.ClientboundEntityEventPacket;
+import net.minecraft.network.protocol.game.ClientboundPlayerChatPacket;
+import net.minecraft.network.protocol.game.ClientboundSetActionBarTextPacket;
+import net.minecraft.network.protocol.game.ClientboundSetSubtitleTextPacket;
+import net.minecraft.network.protocol.game.ClientboundSetTitleTextPacket;
 import net.minecraft.network.protocol.game.ClientboundSoundPacket;
+import net.minecraft.network.protocol.game.ClientboundSystemChatPacket;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ChunkMap;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.util.ProblemReporter;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityEvent;
 import net.minecraft.world.entity.EntitySpawnReason;
+import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.animal.wolf.Wolf;
 import net.minecraft.world.entity.vehicle.minecart.Minecart;
@@ -58,9 +70,15 @@ import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.storage.TagValueInput;
+import net.minecraft.world.level.storage.TagValueOutput;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.CollisionContext;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.core.LogEvent;
+import org.apache.logging.log4j.core.appender.AbstractAppender;
+import org.apache.logging.log4j.core.config.Property;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -128,7 +146,11 @@ public class ScooterCallGameTests {
 
         ServerPlayer spectator = (ServerPlayer) helper.makeMockServerPlayer(GameType.SPECTATOR);
         spectator.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Scooter.TREATS));
-        soundPackets(shaker); // drain
+        // Control for every "nothing was said" check: both kinds of message are seen when one is sent.
+        drainPackets(shaker);
+        shaker.sendSystemMessage(Component.literal("control"));
+        shaker.sendOverlayMessage(Component.literal("control"));
+        helper.assertValueEqual(messages(drainPackets(shaker)).size(), 2, "control: messages seen when two are sent");
         helper.assertValueEqual(Scooter.TREATS.use(level, spectator, InteractionHand.MAIN_HAND), InteractionResult.PASS,
                 "a spectator's use of the bag");
         helper.assertValueEqual(soundPackets(shaker).size(), 0, "sounds from a spectator's bag");
@@ -140,9 +162,13 @@ public class ScooterCallGameTests {
         helper.assertValueEqual(first.get(0).getPitch(), DogTreatsItem.RATTLE_PITCH, "pitch of the first rattle");
         helper.assertTrue(first.get(0).getVolume() > 0.0F, "the rattle is silent");
         helper.assertTrue(shaker.getCooldowns().isOnCooldown(bag), "the bag is not on cooldown after a shake");
-        // The real server use path refuses a bag on cooldown before the item is asked.
+        // The real server use path refuses a bag on cooldown before the item is asked, and says nothing.
+        drainPackets(shaker);
         helper.assertValueEqual(shaker.gameMode.useItem(shaker, level, bag, InteractionHand.MAIN_HAND),
                 InteractionResult.PASS, "use of a bag on cooldown");
+        List<Object> onCooldown = drainPackets(shaker);
+        helper.assertValueEqual(sounds(onCooldown).size(), 0, "sounds from a bag on cooldown");
+        assertNothingSaid(helper, onCooldown, "a bag on cooldown");
         helper.assertValueEqual(DogTreatsItem.COOLDOWN_TICKS, 40, "cooldown ticks");
         bag.inventoryTick(level, shaker, null);
         helper.assertValueEqual(rattles(soundPackets(shaker)).size(), 0, "rattles before the second one is due");
@@ -307,6 +333,18 @@ public class ScooterCallGameTests {
         duplicate.setUUID(clash.getUUID());
         helper.assertTrue(ScooterCall.summon(shaker, record, duplicate) == null, "a refused wolf was returned as him");
         helper.assertFalse(record.exists(), "a refused summons was recorded");
+        // Through the bag, a summons that fails (a refused wolf, or no wolf at all) rattles and says nothing.
+        NoWolf none = new NoWolf();
+        for (Supplier<@Nullable Wolf> wolf : List.<Supplier<@Nullable Wolf>>of(() -> duplicate, none)) {
+            drainPackets(shaker);
+            DogTreatsItem.shake(shaker, new ItemStack(Scooter.TREATS), record, wolf);
+            List<Object> packets = drainPackets(shaker);
+            helper.assertValueEqual(sounds(packets).size(), 1, "sounds from a shake whose summons failed");
+            helper.assertValueEqual(rattles(sounds(packets)).size(), 1, "rattles from a shake whose summons failed");
+            assertNothingSaid(helper, packets, "a shake whose summons failed");
+            helper.assertFalse(record.exists(), "a failed summons was recorded");
+        }
+        helper.assertValueEqual(none.asked, 1, "control: wolves asked for by the shake with none to give");
         Wolf scooter = ScooterCall.summon(shaker, record, EntityTypes.WOLF.create(level, EntitySpawnReason.MOB_SUMMONED));
         helper.assertTrue(scooter != null && record.scooter().orElseThrow().equals(scooter.getUUID()),
                 "control: an accepted summons was not recorded");
@@ -391,6 +429,8 @@ public class ScooterCallGameTests {
             Vec3 byCallerAt = byCaller.position();
             soundsHeardBy(owner); // drain
             long now = level.getGameTime();
+            // A run to the same caller that has all but timed out: a call that moves him starts the clock again.
+            scooter.setAttached(Scooter.COMING, new Coming(owner.getUUID(), now + 5, false, Long.MAX_VALUE, false));
 
             helper.assertValueEqual(ScooterCall.call(owner, record), Outcome.COMING, "outcome of a call from 25 blocks");
             double away = scooter.distanceTo(owner);
@@ -459,9 +499,13 @@ public class ScooterCallGameTests {
         });
     }
 
-    /** On a lead or riding something he stays put and barks once; freed, the same call brings him. */
+    /**
+     * On a lead (only his owner can put him on one) he stays put and barks once. Riding
+     * something does not hold him: anyone can push him into a boat or a minecart, so a
+     * call gets him out of it and he comes.
+     */
     @GameTest(padding = PADDING)
-    public void aLeadOrAVehicleKeepsHimWhereHeIs(GameTestHelper helper) {
+    public void aLeadKeepsHimWhereHeIsAndAVehicleDoesNot(GameTestHelper helper) {
         floor(helper);
         ScooterRecord record = newRecord();
         ServerPlayer owner = playerAt(helper, new Vec3(1.5, 1.0, 1.5));
@@ -483,14 +527,10 @@ public class ScooterCallGameTests {
         scooter.removeLeash();
         Minecart cart = helper.spawn(EntityTypes.MINECART, new Vec3(1.5, 1.0, 3.5));
         helper.assertTrue(scooter.startRiding(cart, true, false), "control: he could not be put in a minecart");
-        soundsHeardBy(stranger); // drain
-        helper.assertValueEqual(ScooterCall.call(stranger, record), Outcome.BARKED, "outcome of a call while riding");
-        helper.assertValueEqual(soundsHeardBy(stranger), List.of(Scooter.BARK.location()), "sounds from a riding dog called");
-        helper.assertFalse(scooter.hasAttached(Scooter.COMING), "a riding dog set off");
-        helper.assertTrue(scooter.getVehicle() == cart, "the call took him out of the minecart");
-
-        scooter.stopRiding();
-        helper.assertValueEqual(ScooterCall.call(stranger, record), Outcome.COMING, "control: outcome of a call once free");
+        helper.assertValueEqual(ScooterCall.call(stranger, record), Outcome.COMING, "outcome of a call while riding");
+        helper.assertFalse(scooter.isPassenger(), "the call left him in the minecart");
+        Coming coming = scooter.getAttached(Scooter.COMING);
+        helper.assertTrue(coming != null && coming.caller().equals(stranger.getUUID()), "a riding dog did not set off: " + coming);
         leave(helper, owner, stranger);
         helper.succeed();
     }
@@ -535,52 +575,93 @@ public class ScooterCallGameTests {
     }
 
     /**
-     * The run stops quietly, without the arrival's sit, when the caller logs out or dies,
-     * and when his owner sits him or leashes him on the way.
+     * A run that cannot go on is dropped: when the caller logs out or dies, and when he
+     * is sat, leashed or put in a vehicle on the way. He is left as he should be without it:
+     * sitting if he was sitting when he was called or the run was to end in a sit,
+     * standing otherwise.
      */
     @GameTest(padding = PADDING, maxTicks = 60)
-    public void aRunStopsQuietlyWhenItCannotGoOn(GameTestHelper helper) {
+    public void aRunThatCannotGoOnLeavesHimAsHeShouldBe(GameTestHelper helper) {
         floor(helper);
         ScooterRecord record = newRecord();
         ServerPlayer owner = playerAt(helper, new Vec3(1.5, 1.0, 6.5));
         Wolf scooter = makeScooter(helper, owner, new Vec3(1.5, 1.0, 1.5));
         record.set(scooter);
-        scooter.setNoAi(true); // he never gets there, so only the stop can end the run
+        scooter.setNoAi(true); // he never gets there, so only the drop can end the run
         ServerPlayer leaver = playerAt(helper, new Vec3(6.5, 1.0, 6.5));
         ServerPlayer casualty = playerAt(helper, new Vec3(6.5, 1.0, 6.5));
         ServerPlayer stayer = playerAt(helper, new Vec3(6.5, 1.0, 6.5));
         for (ServerPlayer friend : List.of(leaver, casualty, stayer)) {
             record.addFriend(friend.getUUID());
         }
+        long far = helper.getLevel().getGameTime() + 1000;
 
-        reset(scooter, false);
+        // Sitting when a friend called him, who then logs out: sitting again.
+        reset(scooter, true);
         helper.assertValueEqual(ScooterCall.call(leaver, record), Outcome.COMING, "control: the first call");
+        Coming first = scooter.getAttached(Scooter.COMING);
+        helper.assertTrue(first.wasSitting() && first.sitOnArrival(), "the run does not know he was sitting: " + first);
+        helper.assertFalse(scooter.isOrderedToSit() || scooter.isInSittingPose(), "control: the call left him sitting");
         helper.runAfterDelay(2, () -> {
             helper.assertTrue(scooter.hasAttached(Scooter.COMING), "control: the run ended by itself");
             leave(helper, leaver);
         });
         helper.runAfterDelay(4, () -> {
             helper.assertFalse(scooter.hasAttached(Scooter.COMING), "the run went on after the caller logged out");
-            helper.assertFalse(scooter.isOrderedToSit(), "he sat when the caller logged out");
-            ScooterCall.call(casualty, record);
+            helper.assertTrue(scooter.isOrderedToSit() && scooter.isInSittingPose(),
+                    "a dog who was sitting was left standing when the caller logged out");
+            // Standing when he was called, on a run that owed no sit (his owner's), and the caller dies: standing.
+            reset(scooter, false);
+            scooter.setAttached(Scooter.COMING, new Coming(casualty.getUUID(), far, false, Long.MAX_VALUE, false));
             casualty.setHealth(0.0F);
         });
         helper.runAfterDelay(6, () -> {
             helper.assertFalse(scooter.hasAttached(Scooter.COMING), "the run went on after the caller died");
-            ScooterCall.call(stayer, record);
-            scooter.setOrderedToSit(true); // his owner's right-click
+            helper.assertFalse(scooter.isOrderedToSit() || scooter.isInSittingPose(),
+                    "he sat after a dropped run that owed him no sit");
+            // The same run for a dog who was sitting: sitting again.
+            scooter.setAttached(Scooter.COMING, new Coming(casualty.getUUID(), far, false, Long.MAX_VALUE, true));
         });
         helper.runAfterDelay(8, () -> {
-            helper.assertFalse(scooter.hasAttached(Scooter.COMING), "the run went on after he was sat");
-            helper.assertTrue(scooter.isOrderedToSit(), "the stopped run undid his owner's sit");
-            scooter.setOrderedToSit(false);
-            ScooterCall.call(stayer, record);
-            scooter.setLeashedTo(owner, true);
+            helper.assertFalse(scooter.hasAttached(Scooter.COMING), "the run went on for a dead caller");
+            helper.assertTrue(scooter.isOrderedToSit() && scooter.isInSittingPose(),
+                    "a dog who was sitting was left standing when the caller died");
+            // Standing when a friend called him (a run that ends in a sit), then sat by his owner: sitting.
+            reset(scooter, false);
+            helper.assertValueEqual(ScooterCall.call(stayer, record), Outcome.COMING, "control: a friend's call");
+            helper.assertFalse(scooter.getAttached(Scooter.COMING).wasSitting(), "the run thinks he was sitting");
+            scooter.setOrderedToSit(true); // his owner's right-click
         });
         helper.runAfterDelay(10, () -> {
+            helper.assertFalse(scooter.hasAttached(Scooter.COMING), "the run went on after he was sat");
+            helper.assertTrue(scooter.isOrderedToSit(), "the dropped run undid his owner's sit");
+            // Standing, on a run that owed no sit, then leashed by his owner: standing.
+            reset(scooter, false);
+            scooter.setAttached(Scooter.COMING, new Coming(stayer.getUUID(), far, false, Long.MAX_VALUE, false));
+            scooter.setLeashedTo(owner, true);
+        });
+        helper.runAfterDelay(12, () -> {
             helper.assertFalse(scooter.hasAttached(Scooter.COMING), "the run went on after he was leashed");
             helper.assertFalse(scooter.isOrderedToSit(), "he sat when he was leashed");
-            leave(helper, owner, casualty, stayer);
+            // A friend's run (it ends in a sit) cut short by the friend logging out: sitting.
+            scooter.removeLeash();
+            helper.assertValueEqual(ScooterCall.call(stayer, record), Outcome.COMING, "control: the last call");
+            leave(helper, stayer);
+        });
+        helper.runAfterDelay(14, () -> {
+            helper.assertFalse(scooter.hasAttached(Scooter.COMING), "the run went on after the friend logged out");
+            helper.assertTrue(scooter.isOrderedToSit() && scooter.isInSittingPose(),
+                    "a run that was to end in a sit left him standing when it was dropped");
+            // Standing, called by his owner, then put in a minecart: the run is dropped and he stays in it.
+            reset(scooter, false);
+            helper.assertValueEqual(ScooterCall.call(owner, record), Outcome.COMING, "control: his owner's call");
+            Minecart cart = helper.spawn(EntityTypes.MINECART, new Vec3(1.5, 1.0, 1.5));
+            helper.assertTrue(scooter.startRiding(cart, true, false), "control: he could not be put in a minecart");
+        });
+        helper.runAfterDelay(16, () -> {
+            helper.assertFalse(scooter.hasAttached(Scooter.COMING), "the run went on after he was put in a minecart");
+            helper.assertTrue(scooter.isPassenger() && !scooter.isOrderedToSit(), "the dropped run took him out of the minecart or sat him");
+            leave(helper, owner, casualty);
             helper.succeed();
         });
     }
@@ -595,7 +676,7 @@ public class ScooterCallGameTests {
         reset(scooter, false);
         scooter.setNoAi(true); // stuck
         long deadline = helper.getLevel().getGameTime() + 20;
-        scooter.setAttached(Scooter.COMING, new Coming(caller.getUUID(), deadline, true, Long.MAX_VALUE));
+        scooter.setAttached(Scooter.COMING, new Coming(caller.getUUID(), deadline, true, Long.MAX_VALUE, false));
         helper.runAfterDelay(15, () -> {
             helper.assertTrue(scooter.hasAttached(Scooter.COMING) && scooter.distanceTo(caller) > 5.0,
                     "control: the run ended before its deadline");
@@ -617,7 +698,7 @@ public class ScooterCallGameTests {
         ServerPlayer caller = playerAt(helper, new Vec3(6.5, 1.0, 6.5));
         Wolf scooter = makeScooter(helper, caller, new Vec3(1.5, 1.0, 1.5));
         Wolf plain = tameWolf(helper, caller, new Vec3(1.5, 1.0, 3.5));
-        Coming coming = new Coming(caller.getUUID(), helper.getLevel().getGameTime() + 100, false, Long.MAX_VALUE);
+        Coming coming = new Coming(caller.getUUID(), helper.getLevel().getGameTime() + 100, false, Long.MAX_VALUE, false);
         for (Wolf wolf : List.of(scooter, plain)) {
             wolf.setOrderedToSit(false);
             wolf.setInSittingPose(false);
@@ -681,7 +762,9 @@ public class ScooterCallGameTests {
     /**
      * A call to a dog who is not loaded puts a ticket on his last known chunk and waits.
      * A second call only changes who he will go to. If he never appears the call is
-     * dropped: nothing is spawned, the record is kept, and the ticket runs out by itself.
+     * dropped with one warning that does not name him: nothing is spawned, the record is
+     * kept, and the ticket runs out by itself. Fetches then rest for two minutes: a call
+     * in that time loads nothing and gets a faint bark from his direction.
      */
     @GameTest(maxTicks = 420)
     public void aCallToADogWhoNeverLoadsIsDropped(GameTestHelper helper) {
@@ -712,6 +795,7 @@ public class ScooterCallGameTests {
         helper.assertValueEqual(record.fetch(), new ScooterRecord.Fetch(second.getUUID(), fetch.at(), fetch.deadline()),
                 "the fetch after a second call");
 
+        Warnings warnings = Warnings.watch();
         helper.onEachTick(() -> {
             ScooterCall.tickFetch(server, record);
             if (record.fetch() != null) {
@@ -727,9 +811,39 @@ public class ScooterCallGameTests {
             helper.assertValueEqual(record.scooter().orElseThrow(), ghost.getUUID(), "the record after a dropped call");
             helper.assertTrue(ScooterCall.find(server, record) == null, "a dropped call made a dog");
             helper.assertTrue(ScooterCall.FETCH_TICKET.hasTimeout(), "the fetch ticket never times out");
+            // Fetches now rest: a call loads nothing (the chunk check below would catch a
+            // new ticket) and is answered by a faint bark from where he was last seen.
+            helper.assertValueEqual(record.fetchesRestUntil(), fetch.deadline() + ScooterCall.FETCH_COOLDOWN_TICKS,
+                    "the tick fetches rest until after a dropped call");
+            helper.assertValueEqual(ScooterCall.FETCH_COOLDOWN_TICKS, 2400, "ticks fetches rest");
+            drainPackets(first);
+            drainPackets(stranger);
+            helper.assertValueEqual(ScooterCall.call(first, record), Outcome.FAINT_BARK, "outcome of a call while fetches rest");
+            helper.assertTrue(record.fetch() == null, "a call while fetches rest started a fetch");
+            List<Object> packets = drainPackets(first);
+            List<ClientboundSoundPacket> heard = sounds(packets);
+            helper.assertTrue(heard.size() == 1 && isBark(heard.get(0)), "sounds for a call while fetches rest: " + heard.size());
+            helper.assertValueEqual(heard.get(0).getVolume(), ScooterTricks.FAINT_BARK_VOLUME, "volume of that bark");
+            Vec3 from = new Vec3(heard.get(0).getX(), heard.get(0).getY(), heard.get(0).getZ());
+            Vec3 expected = first.getEyePosition().add(ScooterTricks.FAINT_BARK_DISTANCE, 0.0, 0.0);
+            helper.assertTrue(from.distanceTo(expected) < 2.0, "that bark came from " + from + ", not " + expected);
+            assertNothingSaid(helper, packets, "a call while fetches rest");
+            helper.assertValueEqual(ScooterCall.call(stranger, record), Outcome.NOTHING, "outcome of a stranger's call while fetches rest");
+            helper.assertValueEqual(sounds(drainPackets(stranger)).size(), 0, "sounds a stranger heard while fetches rest");
         });
         helper.runAfterDelay(ScooterCall.FETCH_TICKET.timeout() + 40, () -> {
             helper.assertFalse(level.isPositionEntityTicking(far), "his chunk is still loaded after the ticket's timeout");
+            List<String> dropped = warnings.close().stream().filter(line -> line.contains(far.toShortString())).toList();
+            helper.assertValueEqual(dropped.size(), 1, "warnings for the dropped call: " + dropped);
+            helper.assertTrue(dropped.get(0).contains("did not load"), "the warning: " + dropped);
+            helper.assertFalse(dropped.get(0).toLowerCase(java.util.Locale.ROOT).contains("scooter"), "the warning names him: " + dropped);
+            // Once the rest is over a call fetches again.
+            restFetchesUntil(record, server.getTickCount());
+            helper.assertValueEqual(ScooterCall.call(first, record), Outcome.FETCHING, "outcome of a call once the rest is over");
+            // Forgetting him ends a rest too.
+            restFetchesUntil(record, server.getTickCount() + 1000);
+            record.clear();
+            helper.assertValueEqual(record.fetchesRestUntil(), 0, "the rest after the record was cleared");
             leave(helper, first, second, stranger);
             helper.succeed();
         });
@@ -796,6 +910,7 @@ public class ScooterCallGameTests {
                     "he stopped " + scooter.distanceTo(shaker) + " blocks from the shaker");
             helper.assertValueEqual(scooter.getUUID(), id[0], "his UUID after the fetch");
             helper.assertTrue(Scooter.isScooter(scooter) && scooter.isOwnedBy(shaker), "he is not himself after the fetch");
+            helper.assertValueEqual(record.fetchesRestUntil(), 0, "the rest from fetching after a fetch that brought him");
             record.clear();
             scooter.discard();
             level.setBlockAndUpdate(recorded.below(), Blocks.AIR.defaultBlockState());
@@ -818,6 +933,17 @@ public class ScooterCallGameTests {
             ServerPlayer shaker = playerAt(helper, new Vec3(4.5, 1.0, 4.5));
             ItemStack bag = new ItemStack(Scooter.TREATS);
             shaker.setItemInHand(InteractionHand.MAIN_HAND, bag);
+            // A dead player's bag does nothing at all: no rattle, and no dog.
+            ServerPlayer dead = playerAt(helper, new Vec3(4.5, 1.0, 5.5));
+            ItemStack theirs = new ItemStack(Scooter.TREATS);
+            dead.setItemInHand(InteractionHand.MAIN_HAND, theirs);
+            dead.setHealth(0.0F);
+            drainPackets(shaker);
+            helper.assertValueEqual(dead.gameMode.useItem(dead, level, theirs, InteractionHand.MAIN_HAND),
+                    InteractionResult.PASS, "a dead player's use of the bag");
+            helper.assertValueEqual(sounds(drainPackets(shaker)).size(), 0, "sounds from a dead player's bag");
+            helper.assertFalse(record.exists(), "a dead player's bag summoned him");
+            leave(helper, dead);
             assertShaken(helper, shaker.gameMode.useItem(shaker, level, bag, InteractionHand.MAIN_HAND), "the first use");
             Wolf scooter = ScooterCall.find(server, record);
             helper.assertTrue(scooter != null && scooter.isOwnedBy(shaker), "the first use did not summon him: " + scooter);
@@ -835,6 +961,31 @@ public class ScooterCallGameTests {
                 GlobalPos here = GlobalPos.of(level.dimension(), scooter.blockPosition());
                 helper.assertFalse(here.equals(appeared), "control: he sat down where he appeared");
                 helper.assertValueEqual(record.lastSeen().orElseThrow(), here, "where the record last saw him");
+                // The bag held out to him (a right-click on the dog himself), as the server
+                // takes it: the click passes through him, the use that follows gives him his
+                // treat from his owner or a friend and only rattles for a stranger, and he
+                // stays sitting.
+                shaker.getCooldowns().removeCooldown(shaker.getCooldowns().getCooldownGroup(bag));
+                ServerPlayer friend = playerAt(helper, new Vec3(4.5, 1.0, 4.5));
+                ServerPlayer stranger = playerAt(helper, new Vec3(4.5, 1.0, 4.5));
+                record.addFriend(friend.getUUID());
+                for (ServerPlayer player : List.of(shaker, friend, stranger)) {
+                    ItemStack held = player == shaker ? bag : new ItemStack(Scooter.TREATS);
+                    player.setItemInHand(InteractionHand.MAIN_HAND, held);
+                    watch(player, scooter);
+                    drainPackets(player);
+                    helper.assertFalse(player.interactOn(scooter, InteractionHand.MAIN_HAND, scooter.position()).consumesAction(),
+                            "a click on him with the bag was taken by him");
+                    assertShaken(helper, player.gameMode.useItem(player, level, held, InteractionHand.MAIN_HAND),
+                            "the use that follows a click on him");
+                    List<Object> packets = drainPackets(player);
+                    helper.assertValueEqual(rattles(sounds(packets)).size(), 1, "rattles for the bag held out to him");
+                    helper.assertValueEqual(entityEvents(packets).stream()
+                            .filter(event -> event.getEventId() == EntityEvent.TAMING_SUCCEEDED).count(),
+                            player == stranger ? 0L : 1L, "hearts for the bag held out to him");
+                    helper.assertTrue(scooter.isOrderedToSit() && scooter.isInSittingPose(), "the bag held out to him got him up");
+                }
+                leave(helper, friend, stranger);
                 // Chat is heard against the world's record too: his name from a few blocks off calls him.
                 shaker.snapTo(shaker.getX() + 8.0, shaker.getY(), shaker.getZ(), 0.0F, 0.0F);
                 ScooterTricks.clearCooldown(shaker);
@@ -845,6 +996,333 @@ public class ScooterCallGameTests {
                 leave(helper, shaker);
             });
         });
+    }
+
+    /**
+     * Calling him again mid-run does not put off the hop: the run keeps its deadline (and
+     * what it knows of how he was), so a dog who cannot get there is at his caller's side
+     * ten seconds after the first call however often he is called. Someone else's call
+     * is a new run with ten seconds of its own.
+     */
+    @GameTest(padding = PADDING, maxTicks = 260)
+    public void callingAgainDoesNotPutOffTheHop(GameTestHelper helper) {
+        floor(helper);
+        ServerLevel level = helper.getLevel();
+        ScooterRecord record = newRecord();
+        ServerPlayer owner = playerAt(helper, new Vec3(6.5, 1.0, 6.5));
+        ServerPlayer friend = playerAt(helper, new Vec3(6.5, 1.0, 1.5));
+        Wolf scooter = makeScooter(helper, owner, new Vec3(1.5, 1.0, 1.5));
+        record.set(scooter);
+        record.addFriend(friend.getUUID());
+        reset(scooter, true);
+        scooter.setNoAi(true); // stuck
+        Vec3 stuckAt = scooter.position();
+        long deadline = level.getGameTime() + ScooterCall.COME_TIMEOUT_TICKS;
+        helper.assertValueEqual(ScooterCall.call(owner, record), Outcome.COMING, "outcome of the first call");
+        helper.assertValueEqual(scooter.getAttached(Scooter.COMING).deadline(), deadline, "the first call's deadline");
+        for (int delay = 40; delay < ScooterCall.COME_TIMEOUT_TICKS; delay += 40) {
+            helper.runAfterDelay(delay, () -> {
+                helper.assertTrue(scooter.position().equals(stuckAt), "control: he moved before the deadline");
+                helper.assertValueEqual(ScooterCall.call(owner, record), Outcome.COMING, "outcome of another call mid-run");
+                Coming again = scooter.getAttached(Scooter.COMING);
+                helper.assertValueEqual(again.deadline(), deadline, "the run's deadline after another call");
+                helper.assertTrue(again.wasSitting() && !again.sitOnArrival() && again.caller().equals(owner.getUUID()),
+                        "the run after another call: " + again);
+            });
+        }
+        helper.runAfterDelay(ScooterCall.COME_TIMEOUT_TICKS - 3, () ->
+                helper.assertTrue(scooter.hasAttached(Scooter.COMING) && scooter.position().equals(stuckAt),
+                        "control: the run ended before its deadline"));
+        helper.runAfterDelay(ScooterCall.COME_TIMEOUT_TICKS + 2, () -> {
+            helper.assertFalse(scooter.hasAttached(Scooter.COMING), "the run went on past the first call's deadline");
+            helper.assertTrue(scooter.distanceTo(owner) <= 1.5,
+                    "he was not at his caller's side ten seconds after the first call (" + scooter.distanceTo(owner) + " blocks off)");
+            scooter.snapTo(stuckAt.x, stuckAt.y, stuckAt.z, 0.0F, 0.0F);
+            helper.assertValueEqual(ScooterCall.call(owner, record), Outcome.COMING, "control: a new call from his owner");
+        });
+        helper.runAfterDelay(ScooterCall.COME_TIMEOUT_TICKS + 12, () -> {
+            helper.assertValueEqual(ScooterCall.call(friend, record), Outcome.COMING, "outcome of a friend's call mid-run");
+            Coming theirs = scooter.getAttached(Scooter.COMING);
+            helper.assertTrue(theirs.caller().equals(friend.getUUID()) && theirs.sitOnArrival(), "the friend's run: " + theirs);
+            helper.assertValueEqual(theirs.deadline(), level.getGameTime() + ScooterCall.COME_TIMEOUT_TICKS,
+                    "the deadline of a run to someone else");
+            leave(helper, owner, friend);
+            helper.succeed();
+        });
+    }
+
+    /**
+     * A run is saved with him, so that a dog saved or unloaded mid-run is not left as
+     * the run had him: when he loads the run is dropped, and he sits again if he was
+     * sitting when he was called.
+     */
+    @GameTest(padding = PADDING)
+    public void aRunHeWasSavedWithIsDroppedWhenHeLoads(GameTestHelper helper) {
+        floor(helper);
+        ServerLevel level = helper.getLevel();
+        ScooterRecord record = newRecord();
+        ServerPlayer owner = playerAt(helper, new Vec3(6.5, 1.0, 6.5));
+        for (boolean sitting : List.of(true, false)) {
+            Wolf scooter = makeScooter(helper, owner, new Vec3(1.5, 1.0, 1.5));
+            scooter.setNoAi(true);
+            record.set(scooter);
+            reset(scooter, sitting);
+            helper.assertValueEqual(ScooterCall.call(owner, record), Outcome.COMING, "control: the call");
+            Coming run = scooter.getAttached(Scooter.COMING);
+            helper.assertFalse(scooter.isOrderedToSit(), "control: the call left him sitting");
+
+            Wolf loaded = savedAndLoaded(helper, scooter);
+            helper.assertTrue(run.equals(loaded.getAttached(Scooter.COMING)),
+                    "the run was not saved with him: " + loaded.getAttached(Scooter.COMING));
+            helper.assertFalse(loaded.isOrderedToSit(), "control: he was saved sitting");
+            helper.assertTrue(level.addFreshEntity(loaded), "control: the level refused him");
+            helper.assertFalse(loaded.hasAttached(Scooter.COMING), "he loaded still on a run");
+            helper.assertTrue(loaded.isOrderedToSit() == sitting && loaded.isInSittingPose() == sitting,
+                    "he loaded " + (sitting ? "standing, though he was sitting when called" : "sitting, though he was not"));
+            loaded.discard();
+        }
+        leave(helper, owner);
+        helper.succeed();
+    }
+
+    /**
+     * The dead call nobody: their call, their yell (in reach or out of it) and their
+     * tricks do nothing, with no sound and no cooldown. Alive again, they are heard.
+     * A spectator's call is ignored too.
+     */
+    @GameTest(padding = PADDING)
+    public void theDeadAndSpectatorsCallNobody(GameTestHelper helper) {
+        floor(helper);
+        ServerLevel level = helper.getLevel();
+        ScooterRecord record = newRecord();
+        ServerPlayer owner = playerAt(helper, new Vec3(6.5, 1.0, 6.5));
+        Wolf scooter = makeScooter(helper, owner, new Vec3(1.5, 1.0, 1.5));
+        scooter.setNoAi(true);
+        record.set(scooter);
+        // A second dog of theirs, recorded but not loaded, 60 blocks off: out of a short yell's reach.
+        ScooterRecord away = newRecord();
+        Wolf unloaded = EntityTypes.WOLF.create(level, EntitySpawnReason.MOB_SUMMONED);
+        unloaded.snapTo(owner.getX() + 60.0, owner.getY(), owner.getZ(), 0.0F, 0.0F);
+        Scooter.makeScooter(unloaded, owner);
+        away.set(unloaded);
+        Vec3 at = scooter.position();
+
+        owner.setHealth(0.0F);
+        helper.assertFalse(owner.isAlive(), "control: the owner is alive");
+        drainPackets(owner);
+        helper.assertValueEqual(ScooterCall.call(owner, record), Outcome.NOTHING, "outcome of a dead player's call");
+        helper.assertValueEqual(ScooterCall.call(owner, scooter, record), Outcome.NOTHING,
+                "outcome of a dead player's call to him directly");
+        helper.assertValueEqual(ScooterCall.call(owner, away), Outcome.NOTHING,
+                "outcome of a dead player's call to a dog who is not loaded");
+        helper.assertTrue(away.fetch() == null, "a dead player's call started a fetch");
+        ScooterTricks.onChat(owner, "scooter", record); // in reach: it would call him
+        ScooterTricks.onChat(owner, "scooter", away); // out of reach: it would get a faint bark
+        Vec3 beside = owner.position();
+        owner.snapTo(at.x + 2.0, at.y, at.z, 0.0F, 0.0F);
+        ScooterTricks.onChat(owner, "scooter", record); // beside him: it would make him bark
+        ScooterTricks.onChat(owner, "roll over", record);
+        assertTrick(helper, scooter, Trick.NONE, "a dead player's words");
+        owner.snapTo(beside.x, beside.y, beside.z, 0.0F, 0.0F);
+        List<Object> packets = drainPackets(owner);
+        helper.assertValueEqual(sounds(packets).size(), 0, "sounds a dead player heard for their calls and yells");
+        assertNothingSaid(helper, packets, "a dead player's calls and yells");
+        helper.assertFalse(owner.hasAttached(Scooter.LAST_COMMAND_TICK), "a dead player's chat started a cooldown");
+        helper.assertFalse(scooter.hasAttached(Scooter.COMING), "he set off for a dead player");
+        helper.assertTrue(scooter.position().equals(at) && scooter.isOrderedToSit(), "he moved or got up for a dead player");
+
+        // Alive again: the same yells are heard.
+        owner.setHealth(owner.getMaxHealth());
+        ScooterTricks.onChat(owner, "scooter", away);
+        List<ClientboundSoundPacket> faint = sounds(drainPackets(owner));
+        helper.assertTrue(faint.size() == 1 && isBark(faint.get(0)), "control: sounds for a yell out of reach: " + faint.size());
+        ScooterTricks.clearCooldown(owner);
+        ScooterTricks.onChat(owner, "scooter", record);
+        helper.assertTrue(scooter.hasAttached(Scooter.COMING), "control: his name did not call him");
+
+        scooter.removeAttached(Scooter.COMING);
+        ServerPlayer spectator = (ServerPlayer) helper.makeMockServerPlayer(GameType.SPECTATOR);
+        record.addFriend(spectator.getUUID());
+        helper.assertTrue(ScooterCall.listensTo(spectator, scooter, record), "control: he does not listen to the spectator");
+        helper.assertValueEqual(ScooterCall.call(spectator, record), Outcome.NOTHING, "outcome of a spectator's call");
+        helper.assertValueEqual(ScooterCall.call(spectator, scooter, record), Outcome.NOTHING,
+                "outcome of a spectator's call to him directly");
+        helper.assertFalse(scooter.hasAttached(Scooter.COMING), "he set off for a spectator");
+        leave(helper, owner);
+        helper.succeed();
+    }
+
+    /**
+     * A fetch that does not end with him on his way rests fetches for two minutes: the
+     * dog who turns up on a lead (he barks once and stays), and the dog who turns up
+     * after his caller has gone. A dog with no known position is not looked for at all:
+     * one warning, a faint bark from nowhere in particular, and the same rest.
+     */
+    @GameTest(padding = PADDING)
+    public void aFetchThatDoesNotBringHimRestsFetches(GameTestHelper helper) {
+        floor(helper);
+        ServerLevel level = helper.getLevel();
+        MinecraftServer server = level.getServer();
+        ServerPlayer owner = playerAt(helper, new Vec3(6.5, 1.0, 6.5));
+        ServerPlayer friend = playerAt(helper, new Vec3(6.5, 1.0, 1.5));
+        ServerPlayer goer = playerAt(helper, new Vec3(1.5, 1.0, 6.5));
+        Vec3 at = helper.absoluteVec(new Vec3(1.5, 1.0, 1.5));
+
+        // Found, but on a lead.
+        ScooterRecord record = newRecord();
+        Wolf leashed = notYetLoaded(level, owner, at, record);
+        record.addFriend(friend.getUUID());
+        helper.assertValueEqual(ScooterCall.call(friend, record), Outcome.FETCHING, "outcome of a call to a dog who is not loaded");
+        helper.assertValueEqual(record.fetchesRestUntil(), 0, "control: the rest while a fetch waits");
+        helper.assertTrue(level.addFreshEntity(leashed), "control: the level refused him");
+        leashed.setNoAi(true);
+        leashed.setLeashedTo(owner, true);
+        soundsHeardBy(friend); // drain
+        ScooterCall.tickFetch(server, record);
+        helper.assertTrue(record.fetch() == null, "the fetch went on after he was found");
+        helper.assertValueEqual(soundsHeardBy(friend), List.of(Scooter.BARK.location()), "sounds from a fetched dog on a lead");
+        helper.assertTrue(leashed.isLeashed() && leashed.position().equals(at) && !leashed.hasAttached(Scooter.COMING),
+                "a fetched dog on a lead moved, set off or was freed");
+        helper.assertValueEqual(record.fetchesRestUntil(), server.getTickCount() + ScooterCall.FETCH_COOLDOWN_TICKS,
+                "the tick fetches rest until after finding him on a lead");
+        // The rest is from fetching only: loaded, he is called as ever.
+        helper.assertValueEqual(ScooterCall.call(friend, record), Outcome.BARKED, "outcome of a call to him on his lead while fetches rest");
+        leashed.removeLeash();
+        helper.assertValueEqual(ScooterCall.call(friend, record), Outcome.COMING, "outcome of a call to him loaded while fetches rest");
+        leashed.discard();
+
+        // Found, but the caller has gone.
+        ScooterRecord left = newRecord();
+        Wolf late = notYetLoaded(level, owner, at, left);
+        left.addFriend(goer.getUUID());
+        helper.assertValueEqual(ScooterCall.call(goer, left), Outcome.FETCHING, "outcome of a call by someone about to leave");
+        leave(helper, goer);
+        helper.assertTrue(level.addFreshEntity(late), "control: the level refused the second dog");
+        late.setNoAi(true);
+        ScooterCall.tickFetch(server, left);
+        helper.assertTrue(left.fetch() == null && !late.hasAttached(Scooter.COMING), "the fetch went on for a caller who has gone");
+        helper.assertValueEqual(left.fetchesRestUntil(), server.getTickCount() + ScooterCall.FETCH_COOLDOWN_TICKS,
+                "the tick fetches rest until after his caller left");
+        late.discard();
+
+        // No known position (a record from before positions were kept, and a friend added since).
+        CompoundTag old = new CompoundTag();
+        old.store("pet", UUIDUtil.CODEC, UUID.randomUUID());
+        ScooterRecord nowhere = ScooterRecord.TYPE.codec().parse(NbtOps.INSTANCE, old).getOrThrow();
+        nowhere.addFriend(friend.getUUID());
+        Warnings warnings = Warnings.watch();
+        drainPackets(friend);
+        helper.assertValueEqual(ScooterCall.call(friend, nowhere), Outcome.FAINT_BARK, "outcome of a call to a dog with no known position");
+        List<Object> first = drainPackets(friend);
+        helper.assertValueEqual(ScooterCall.call(friend, nowhere), Outcome.FAINT_BARK, "outcome of a second call to him");
+        List<Object> second = drainPackets(friend);
+        List<String> logged = warnings.close().stream().filter(line -> line.contains("no known position")).toList();
+        helper.assertTrue(nowhere.fetch() == null, "a fetch was started with nowhere to look");
+        helper.assertValueEqual(nowhere.fetchesRestUntil(), server.getTickCount() + ScooterCall.FETCH_COOLDOWN_TICKS,
+                "the tick fetches rest until with nowhere to look");
+        for (List<Object> packets : List.of(first, second)) {
+            List<ClientboundSoundPacket> heard = sounds(packets);
+            helper.assertTrue(heard.size() == 1 && isBark(heard.get(0)), "sounds for a call with nowhere to look: " + heard.size());
+            helper.assertValueEqual(heard.get(0).getVolume(), ScooterTricks.FAINT_BARK_VOLUME_OTHER_DIMENSION,
+                    "volume of a bark from nowhere in particular");
+            assertNothingSaid(helper, packets, "a call with nowhere to look");
+        }
+        helper.assertValueEqual(logged.size(), 1, "warnings for two calls with nowhere to look: " + logged);
+        helper.assertFalse(logged.get(0).toLowerCase(java.util.Locale.ROOT).contains("scooter"), "the warning names him: " + logged);
+        leave(helper, owner, friend);
+        helper.succeed();
+    }
+
+    /**
+     * Vanilla takes him out of the dimension he leaves before the other one accepts him,
+     * and does not say if it refuses (his UUID is already known there). That is logged,
+     * once, without his name; nothing is respawned.
+     */
+    @GameTest(padding = PADDING, maxTicks = 200)
+    public void aCrossingTheOtherDimensionRefusesIsLogged(GameTestHelper helper) {
+        floor(helper);
+        ServerLevel level = helper.getLevel();
+        ServerLevel end = level.getServer().getLevel(Level.END);
+        helper.assertTrue(end != null, "control: the test server has no End");
+        BlockPos far = new BlockPos(-20000, 60, -20000); // a chunk no other test uses
+        forceLoad(end, far, far);
+        whenTicking(helper, end, far, far, () -> {
+            ServerPlayer owner = (ServerPlayer) helper.makeMockServerPlayer(GameType.SURVIVAL); // offline
+            Vec3 to = Vec3.atBottomCenterOf(far);
+            Warnings warnings = Warnings.watch();
+            // Control: a crossing the End accepts logs nothing.
+            Wolf welcome = makeScooter(helper, owner, new Vec3(1.5, 1.0, 1.5));
+            Wolf arrived = Scooter.relocate(welcome, end, to);
+            helper.assertTrue(arrived != welcome && end.getEntity(welcome.getUUID()) == arrived, "control: he did not cross");
+            arrived.discard();
+
+            Wolf scooter = makeScooter(helper, owner, new Vec3(3.5, 1.0, 3.5));
+            Wolf clash = EntityTypes.WOLF.create(end, EntitySpawnReason.MOB_SUMMONED);
+            clash.setUUID(scooter.getUUID());
+            clash.snapTo(to.x, to.y, to.z, 0.0F, 0.0F);
+            helper.assertTrue(end.addFreshEntity(clash), "control: the End refused the wolf that is in his way");
+            Scooter.relocate(scooter, end, to);
+            List<String> logged = warnings.close().stream().filter(line -> line.contains("could not be placed")).toList();
+            helper.assertTrue(scooter.isRemoved() && end.getEntity(scooter.getUUID()) == clash,
+                    "control: the End took him in after all");
+            helper.assertValueEqual(logged.size(), 1, "warnings for two crossings, one refused: " + logged);
+            helper.assertTrue(logged.get(0).contains(Level.END.identifier().toString()), "the warning does not say where: " + logged);
+            helper.assertFalse(logged.get(0).toLowerCase(java.util.Locale.ROOT).contains("scooter"), "the warning names him: " + logged);
+            clash.discard();
+            end.setChunkForced(far.getX() >> 4, far.getZ() >> 4, false);
+            helper.succeed();
+        });
+    }
+
+    // --------------------------------------------------------- held out to him
+
+    /**
+     * A bag held out to him is not a click on him: the click passes through to the bag,
+     * whoever holds it (a renamed bag too), so his owner's click neither sits nor stands
+     * him. An empty hand is still his owner's sit and stand, and any other wolf is
+     * clicked as it always was, bag or no bag.
+     */
+    @GameTest(padding = PADDING)
+    public void aBagHeldOutToHimIsNotAClickOnHim(GameTestHelper helper) {
+        floor(helper);
+        ServerPlayer owner = playerAt(helper, new Vec3(1.5, 1.0, 1.5));
+        ServerPlayer stranger = playerAt(helper, new Vec3(1.5, 1.0, 5.5));
+        Wolf scooter = makeScooter(helper, owner, new Vec3(3.5, 1.0, 3.5));
+        Wolf plain = sittingWolf(helper, owner, new Vec3(5.5, 1.0, 5.5));
+        scooter.setNoAi(true);
+        ItemStack renamed = new ItemStack(Scooter.TREATS);
+        renamed.set(DataComponents.CUSTOM_NAME, Component.literal("Snacks"));
+        for (ItemStack bag : List.of(new ItemStack(Scooter.TREATS), renamed)) {
+            for (ServerPlayer player : List.of(owner, stranger)) {
+                player.setItemInHand(InteractionHand.MAIN_HAND, bag);
+                for (boolean sitting : List.of(true, false)) {
+                    reset(scooter, sitting);
+                    InteractionResult result = player.interactOn(scooter, InteractionHand.MAIN_HAND, scooter.position());
+                    helper.assertFalse(result.consumesAction(), "a click on him with the bag was taken by him: " + result);
+                    helper.assertTrue(scooter.isOrderedToSit() == sitting && scooter.isInSittingPose() == sitting,
+                            "a click on him with the bag changed his sit (was sitting: " + sitting + ")");
+                }
+            }
+        }
+
+        // Controls. An empty hand: his owner sits and stands him, as vanilla.
+        owner.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
+        reset(scooter, true);
+        helper.assertTrue(owner.interactOn(scooter, InteractionHand.MAIN_HAND, scooter.position()).consumesAction(),
+                "his owner's empty-handed click was not taken");
+        helper.assertFalse(scooter.isOrderedToSit(), "his owner's empty-handed click did not stand him");
+        // A plain wolf: its owner's click sits and stands it with the bag in hand too, and a stranger's does nothing.
+        owner.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Scooter.TREATS));
+        for (boolean sitting : List.of(false, true)) {
+            helper.assertTrue(owner.interactOn(plain, InteractionHand.MAIN_HAND, plain.position()).consumesAction(),
+                    "a plain wolf's owner's click with the bag was not taken");
+            helper.assertValueEqual(plain.isOrderedToSit(), sitting, "a plain wolf's sit order after its owner's click with the bag");
+        }
+        helper.assertFalse(stranger.interactOn(plain, InteractionHand.MAIN_HAND, plain.position()).consumesAction(),
+                "a stranger's click on a plain wolf with the bag was taken");
+        helper.assertTrue(plain.isOrderedToSit(), "a stranger's click with the bag changed a plain wolf's sit");
+        leave(helper, owner, stranger);
+        helper.succeed();
     }
 
     // --------------------------------------------------------------- helpers
@@ -987,11 +1465,16 @@ public class ScooterCallGameTests {
         return () -> EntityTypes.WOLF.create(level, EntitySpawnReason.MOB_SUMMONED);
     }
 
-    /** A plain tamed wolf, told to sit so it stays where it is put. */
+    /**
+     * A plain tamed wolf, told to sit, with no AI: nothing can push it off its spot (a
+     * dog running past it would, now and then), while a call that wrongly reached it
+     * would still show in its sit order, its markers or a hop.
+     */
     static Wolf sittingWolf(GameTestHelper helper, ServerPlayer owner, Vec3 relative) {
         Wolf wolf = tameWolf(helper, owner, relative);
         wolf.setOrderedToSit(true);
         wolf.setInSittingPose(true);
+        wolf.setNoAi(true);
         return wolf;
     }
 
@@ -1049,7 +1532,90 @@ public class ScooterCallGameTests {
         return found;
     }
 
-    private static <T> void collect(Object packet, Class<T> type, List<T> found) {
+    /**
+     * Packets that would put words in front of the player: system chat (the action bar
+     * included), action-bar and title text, and chat from players or commands.
+     */
+    static List<Object> messages(List<Object> packets) {
+        List<Object> found = new ArrayList<>();
+        for (Class<?> type : List.of(ClientboundSystemChatPacket.class, ClientboundSetActionBarTextPacket.class,
+                ClientboundSetTitleTextPacket.class, ClientboundSetSubtitleTextPacket.class,
+                ClientboundPlayerChatPacket.class, ClientboundDisguisedChatPacket.class)) {
+            packets.forEach(packet -> collect(packet, type, found));
+        }
+        return found;
+    }
+
+    /** Nothing in {@code packets} would show the player any words. */
+    static void assertNothingSaid(GameTestHelper helper, List<Object> packets, String after) {
+        helper.assertValueEqual(messages(packets).size(), 0, "messages shown to the player after " + after);
+    }
+
+    /** A Scooter of {@code owner}'s recorded at {@code at} who is not in the level: to the record, a dog whose chunk is not loaded. */
+    static Wolf notYetLoaded(ServerLevel level, ServerPlayer owner, Vec3 at, ScooterRecord record) {
+        Wolf wolf = EntityTypes.WOLF.create(level, EntitySpawnReason.MOB_SUMMONED);
+        wolf.snapTo(at.x, at.y, at.z, 0.0F, 0.0F);
+        Scooter.makeScooter(wolf, owner);
+        record.set(wolf);
+        return wolf;
+    }
+
+    /** Saves a wolf as the game would and reads it back; the original is discarded and the copy is not yet in the level. */
+    static Wolf savedAndLoaded(GameTestHelper helper, Wolf wolf) {
+        ServerLevel level = (ServerLevel) wolf.level();
+        TagValueOutput out = TagValueOutput.createWithContext(ProblemReporter.DISCARDING, level.registryAccess());
+        wolf.saveWithoutId(out);
+        CompoundTag tag = out.buildResult();
+        wolf.discard();
+        Entity loaded = EntityType.create(EntityTypes.WOLF,
+                TagValueInput.create(ProblemReporter.DISCARDING, level.registryAccess(), tag),
+                level, EntitySpawnReason.LOAD).orElse(null);
+        helper.assertTrue(loaded instanceof Wolf, "the saved wolf did not load as a wolf: " + loaded);
+        return (Wolf) loaded;
+    }
+
+    /** Sets the tick fetches rest until, as time passing would (the rest is two minutes long). */
+    static void restFetchesUntil(ScooterRecord record, int tick) {
+        try {
+            Field rest = ScooterRecord.class.getDeclaredField("fetchesRestUntil");
+            rest.setAccessible(true);
+            rest.setInt(record, tick);
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException("cannot set the record's fetch rest", e);
+        }
+    }
+
+    /** The mod's own log lines at WARN or above, from {@link #watch} until {@link #close}. */
+    static final class Warnings {
+        private final List<String> lines = new ArrayList<>();
+        private final org.apache.logging.log4j.core.Logger logger =
+                (org.apache.logging.log4j.core.Logger) LogManager.getLogger(Gremlins.MOD_ID);
+        private final AbstractAppender appender =
+                new AbstractAppender("gremlins-test-" + UUID.randomUUID(), null, null, false, Property.EMPTY_ARRAY) {
+                    @Override
+                    public void append(LogEvent event) {
+                        if (event.getLevel().isMoreSpecificThan(org.apache.logging.log4j.Level.WARN)) {
+                            lines.add(event.getMessage().getFormattedMessage());
+                        }
+                    }
+                };
+
+        static Warnings watch() {
+            Warnings warnings = new Warnings();
+            warnings.appender.start();
+            warnings.logger.addAppender(warnings.appender);
+            return warnings;
+        }
+
+        /** Stops watching and returns what was logged (other tests' lines included: filter for your own). */
+        List<String> close() {
+            logger.removeAppender(appender);
+            appender.stop();
+            return List.copyOf(lines);
+        }
+    }
+
+    private static <T> void collect(Object packet, Class<? extends T> type, List<T> found) {
         if (type.isInstance(packet)) {
             found.add(type.cast(packet));
         } else if (packet instanceof ClientboundBundlePacket bundle) {

@@ -3,12 +3,15 @@ package com.grahamwilliams.gremlins.scooter;
 import com.grahamwilliams.gremlins.Gremlins;
 import com.mojang.brigadier.Command;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
+import java.util.Collection;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.commands.arguments.EntityArgument;
+import net.minecraft.commands.arguments.GameProfileArgument;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.players.NameAndId;
 import net.minecraft.world.entity.animal.wolf.Wolf;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.ItemStack;
@@ -20,9 +23,10 @@ import net.minecraft.world.item.ItemStack;
  * <ul>
  *   <li>{@code /gremlins gift [player]}: gives one bag of Dog Treats. Never refused:
  *       any number of bags may exist, and anyone may hold one.</li>
- *   <li>{@code /gremlins gift friend <player>} and {@code unfriend <player>}: adds an
- *       online player to, or takes them off, the list of friends he listens to besides
- *       his owner.</li>
+ *   <li>{@code /gremlins gift friend <player>} and {@code unfriend <player>}: adds a
+ *       player to, or takes them off, the list of friends he listens to besides his
+ *       owner. One player, by name or selector; they need not be online (the name is
+ *       resolved as {@code /op} and {@code /whitelist} resolve one).</li>
  *   <li>{@code /gremlins gift hat on} and {@code hat off}: puts his Santa hat on or
  *       takes it off; he must be loaded.</li>
  *   <li>{@code /gremlins gift reset}: starts over. Forgets the recorded Scooter and
@@ -47,6 +51,8 @@ public final class ScooterCommand {
     public static final String FRIEND_ALREADY = "Already a friend: ";
     public static final String FRIEND_REMOVED = "Removed a friend: ";
     public static final String FRIEND_NOT = "Not a friend: ";
+    /** Failure: a selector that matched more than one player. */
+    public static final String ONE_PLAYER = "Name one player";
     public static final String HAT_ON = "Hat on";
     public static final String HAT_OFF = "Hat off";
     /** Failure: there is no recorded Scooter to befriend. */
@@ -64,13 +70,13 @@ public final class ScooterCommand {
                                 .then(Commands.literal("reset")
                                         .executes(context -> reset(context.getSource())))
                                 .then(Commands.literal("friend")
-                                        .then(Commands.argument("player", EntityArgument.player())
+                                        .then(Commands.argument("player", GameProfileArgument.gameProfile())
                                                 .executes(context -> friend(context.getSource(),
-                                                        EntityArgument.getPlayer(context, "player"), true))))
+                                                        GameProfileArgument.getGameProfiles(context, "player"), true))))
                                 .then(Commands.literal("unfriend")
-                                        .then(Commands.argument("player", EntityArgument.player())
+                                        .then(Commands.argument("player", GameProfileArgument.gameProfile())
                                                 .executes(context -> friend(context.getSource(),
-                                                        EntityArgument.getPlayer(context, "player"), false))))
+                                                        GameProfileArgument.getGameProfiles(context, "player"), false))))
                                 .then(Commands.literal("hat")
                                         .then(Commands.literal("on")
                                                 .executes(context -> hat(context.getSource(), true)))
@@ -103,15 +109,20 @@ public final class ScooterCommand {
         return Command.SINGLE_SUCCESS;
     }
 
-    private static int friend(CommandSourceStack source, ServerPlayer player, boolean add) {
+    private static int friend(CommandSourceStack source, Collection<NameAndId> players, boolean add) {
         ScooterRecord record = ScooterRecord.get(source.getServer());
         if (!record.exists()) {
             source.sendFailure(Component.literal(NO_RECORD));
             return 0;
         }
-        boolean changed = add ? record.addFriend(player.getUUID()) : record.removeFriend(player.getUUID());
+        if (players.size() != 1) {
+            source.sendFailure(Component.literal(ONE_PLAYER));
+            return 0;
+        }
+        NameAndId player = players.iterator().next();
+        boolean changed = add ? record.addFriend(player.id()) : record.removeFriend(player.id());
         String feedback = add ? (changed ? FRIEND_ADDED : FRIEND_ALREADY) : (changed ? FRIEND_REMOVED : FRIEND_NOT);
-        source.sendSuccess(() -> Component.literal(feedback + player.getName().getString()), false);
+        source.sendSuccess(() -> Component.literal(feedback + player.name()), false);
         return changed ? Command.SINGLE_SUCCESS : 0;
     }
 

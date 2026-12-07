@@ -8,6 +8,8 @@ import com.grahamwilliams.gremlins.scooter.ScooterRecord;
 import com.grahamwilliams.gremlins.scooter.ScooterTrickGoal;
 import com.grahamwilliams.gremlins.scooter.ScooterTricks;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.AgeableMob;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityReference;
@@ -16,6 +18,7 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.TamableAnimal;
 import net.minecraft.world.entity.animal.Animal;
 import net.minecraft.world.entity.animal.wolf.Wolf;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.Level;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
@@ -55,6 +58,20 @@ public abstract class WolfMixin extends TamableAnimal {
             if (this.tickCount % Scooter.RECORD_REFRESH_TICKS == 0) {
                 ScooterRecord.get(level.getServer()).seen(self);
             }
+        }
+    }
+
+    /**
+     * A bag of treats held out to Scooter is for shaking: the click passes through him to
+     * the bag, which rattles and gives him his treat. Otherwise his owner's click would
+     * sit or stand him (vanilla) and the bag would never be used. Both sides, so the
+     * client goes on to use the bag too.
+     */
+    @Inject(method = "mobInteract", at = @At("HEAD"), cancellable = true)
+    private void gremlins$treatsPassThroughPet(Player player, InteractionHand hand,
+                                               CallbackInfoReturnable<InteractionResult> cir) {
+        if (Scooter.isScooter(this) && player.getItemInHand(hand).is(Scooter.TREATS)) {
+            cir.setReturnValue(InteractionResult.PASS);
         }
     }
 
