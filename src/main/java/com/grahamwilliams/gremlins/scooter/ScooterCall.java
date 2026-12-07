@@ -75,11 +75,11 @@ public final class ScooterCall {
     /** Chunks round his last known position that the ticket makes entity-accessible. */
     public static final int FETCH_TICKET_RADIUS = 3;
     /**
-     * After a fetch that did not end with him coming (he never appeared, or he was found
-     * on a lead), no chunk is loaded for another call for this long: the caller only
-     * hears a faint bark. Otherwise a dog tied up somewhere could be used to keep that
-     * place loaded by shaking a bag anywhere, and a stale position would load a chunk
-     * and log a warning on every call.
+     * After a fetch that could not bring him (he never appeared, or he was found on a
+     * lead), no chunk is loaded for another call for this long: the caller only hears a
+     * faint bark. Otherwise a dog tied up somewhere could be used to keep that place
+     * loaded by shaking a bag anywhere, and a stale position would load a chunk and log
+     * a warning on every call. The rest ends early when a call sets him running.
      */
     public static final int FETCH_COOLDOWN_TICKS = 2 * 60 * 20;
     /** Pitch of the happy bark he gives for a treat, and the middle pitch of his barks on a run. */
@@ -234,6 +234,7 @@ public final class ScooterCall {
             record.seen(runner);
         }
         come(runner, caller, !runner.isOwnedBy(caller), already, moved);
+        record.restFetches(0); // he can be reached again
         return Outcome.COMING;
     }
 
@@ -443,7 +444,8 @@ public final class ScooterCall {
      * Starts (or retargets) the wait for an unloaded Scooter. While fetches are resting
      * ({@link #FETCH_COOLDOWN_TICKS}), or with nowhere to look (no last known position,
      * or a dimension that no longer exists), nothing is loaded and the caller hears a
-     * faint bark instead.
+     * faint bark instead. Nowhere to look starts no rest (it would outlast its cause) and
+     * is logged once, not per call.
      */
     private static Outcome startFetch(MinecraftServer server, ServerPlayer caller, ScooterRecord record) {
         ScooterRecord.Fetch pending = record.fetch();
@@ -458,8 +460,9 @@ public final class ScooterCall {
         }
         ServerLevel level = at == null ? null : server.getLevel(at.dimension());
         if (level == null) {
-            Gremlins.LOGGER.warn("[Gremlins] the recorded pet has no known position; call dropped");
-            record.restFetches(server.getTickCount() + FETCH_COOLDOWN_TICKS);
+            if (record.firstCallWithNowhereToLook()) {
+                Gremlins.LOGGER.warn("[Gremlins] the recorded pet has no known position; calls to him are dropped");
+            }
             faintBark(caller, null);
             return Outcome.FAINT_BARK;
         }
@@ -483,10 +486,11 @@ public final class ScooterCall {
      * load some ticks after their chunk does, so this polls until he appears, then calls
      * him as if he had been loaded all along. If he has not appeared by the deadline the
      * call is dropped with one warning; nothing is respawned and the record is kept. The
-     * ticket runs out by itself in every case. A fetch that does not end with him on his
-     * way to the caller (he never appeared, he is on a lead, the caller has gone) rests
-     * fetches for {@link #FETCH_COOLDOWN_TICKS}, so the warning is logged at most once
-     * in that time.
+     * ticket runs out by itself in every case. A fetch that could not bring him (he never
+     * appeared, or he was found on a lead and stayed) rests fetches for
+     * {@link #FETCH_COOLDOWN_TICKS}, so the warning is logged at most once in that time.
+     * A fetch whose caller has gone or died by the time he loads starts no rest: nothing
+     * was wrong with where he is. Any call that sets him running ends a rest.
      */
     public static void tickFetch(MinecraftServer server, ScooterRecord record) {
         ScooterRecord.Fetch fetch = record.fetch();
@@ -508,7 +512,7 @@ public final class ScooterCall {
             Gremlins.LOGGER.warn("[Gremlins] the recorded pet did not load at {} in {}; call dropped",
                     fetch.at().pos().toShortString(), fetch.at().dimension().identifier());
         }
-        if (outcome != Outcome.COMING) {
+        if (wolf == null || outcome == Outcome.BARKED) {
             record.restFetches(server.getTickCount() + FETCH_COOLDOWN_TICKS);
         }
     }

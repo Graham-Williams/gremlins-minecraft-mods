@@ -62,10 +62,14 @@ import net.minecraft.world.entity.EntityEvent;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.EntityTypes;
+import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.animal.wolf.Wolf;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.vehicle.minecart.Minecart;
 import net.minecraft.world.inventory.AnvilMenu;
+import net.minecraft.world.item.DyeColor;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.Level;
@@ -358,7 +362,9 @@ public class ScooterCallGameTests {
     /**
      * Within 4 blocks a shake is a treat: hearts and one happy bark, and nothing else
      * (he does not move and a sit stays a sit). A plain tamed wolf just as close gets
-     * nothing. Just past 4 blocks the shake calls him instead.
+     * nothing. Just past 4 blocks the shake calls him instead, unless he is still within
+     * the shaker's reach for a click (a creative player's is longer): a bag held out to
+     * him is never a call.
      */
     @GameTest(padding = PADDING, maxTicks = 40)
     public void aShakeWhenHeIsCloseIsATreat(GameTestHelper helper) {
@@ -404,6 +410,29 @@ public class ScooterCallGameTests {
         helper.assertTrue(scooter.hasAttached(Scooter.COMING), "a shake from 4.1 blocks did not call him");
         helper.assertValueEqual(none.asked, 0, "wolves asked for while he exists");
         assertUntouched(helper, plain, plainAt, "a call");
+
+        // Within reach of a click is close enough, whatever the distance. A creative
+        // player's reach is 5 blocks from the eyes (set by hand here: the game applies
+        // it as a player ticks, and mock players never do).
+        scooter.removeAttached(Scooter.COMING);
+        reset(scooter, true);
+        scooter.snapTo(shaker.getX() - 4.5, scooter.getY(), scooter.getZ(), 0.0F, 0.0F);
+        helper.assertFalse(shaker.isWithinEntityInteractionRange(scooter, 0.0), "control: 4.5 blocks is within a survival reach");
+        shaker.getAttribute(Attributes.ENTITY_INTERACTION_RANGE).setBaseValue(
+                3.0 + Player.CREATIVE_ENTITY_INTERACTION_RANGE_MODIFIER_VALUE);
+        helper.assertTrue(shaker.isWithinEntityInteractionRange(scooter, 0.0), "control: 4.5 blocks is out of a creative reach");
+        drainPackets(shaker);
+        DogTreatsItem.shake(shaker, bag, record, none);
+        helper.assertValueEqual(entityEvents(drainPackets(shaker)).stream()
+                .filter(event -> event.getEventId() == EntityEvent.TAMING_SUCCEEDED).count(), 1L,
+                "hearts from 4.5 blocks, within reach");
+        helper.assertFalse(scooter.hasAttached(Scooter.COMING), "a shake within reach of him called him");
+        helper.assertTrue(scooter.isOrderedToSit() && scooter.isInSittingPose(), "a shake within reach of him got him up");
+        // Past that reach too: called.
+        scooter.snapTo(shaker.getX() - 5.6, scooter.getY(), scooter.getZ(), 0.0F, 0.0F);
+        helper.assertFalse(shaker.isWithinEntityInteractionRange(scooter, 0.0), "control: 5.6 blocks is within a creative reach");
+        DogTreatsItem.shake(shaker, bag, record, none);
+        helper.assertTrue(scooter.hasAttached(Scooter.COMING), "a shake from beyond reach did not call him");
         leave(helper, shaker);
         helper.succeed();
     }
@@ -986,6 +1015,17 @@ public class ScooterCallGameTests {
                     helper.assertTrue(scooter.isOrderedToSit() && scooter.isInSittingPose(), "the bag held out to him got him up");
                 }
                 leave(helper, friend, stranger);
+                // His owner clicks again at once, with a dye in the other hand: the bag is
+                // cooling down, so nothing takes the click, and nothing about him changes.
+                ItemStack dye = new ItemStack(Items.DYE.pick(DyeColor.BLUE));
+                shaker.setItemInHand(InteractionHand.OFF_HAND, dye);
+                DyeColor collar = scooter.getCollarColor();
+                helper.assertTrue(shaker.getCooldowns().isOnCooldown(bag), "control: the bag is not cooling down after the click");
+                helper.assertFalse(rightClick(shaker, scooter), "a second click on him inside the cooldown was taken");
+                helper.assertTrue(scooter.isOrderedToSit() && scooter.isInSittingPose(), "a second click inside the cooldown got him up");
+                helper.assertValueEqual(scooter.getCollarColor(), collar, "his collar after a second click with a dye in the off hand");
+                helper.assertValueEqual(dye.getCount(), 1, "dyes left after the second click");
+                shaker.setItemInHand(InteractionHand.OFF_HAND, ItemStack.EMPTY);
                 // Chat is heard against the world's record too: his name from a few blocks off calls him.
                 shaker.snapTo(shaker.getX() + 8.0, shaker.getY(), shaker.getZ(), 0.0F, 0.0F);
                 ScooterTricks.clearCooldown(shaker);
@@ -1153,13 +1193,14 @@ public class ScooterCallGameTests {
     }
 
     /**
-     * A fetch that does not end with him on his way rests fetches for two minutes: the
-     * dog who turns up on a lead (he barks once and stays), and the dog who turns up
-     * after his caller has gone. A dog with no known position is not looked for at all:
-     * one warning, a faint bark from nowhere in particular, and the same rest.
+     * A fetch that could not bring him rests fetches for two minutes: here, the dog who
+     * turns up on a lead (he barks once and stays). The rest ends as soon as a call sets
+     * him running. A dog who turns up after his caller has gone starts no rest, and nor
+     * does a dog with no known position, who is not looked for at all: one warning
+     * however often he is called, and a faint bark from nowhere in particular.
      */
     @GameTest(padding = PADDING)
-    public void aFetchThatDoesNotBringHimRestsFetches(GameTestHelper helper) {
+    public void onlyAFetchThatCouldNotBringHimRestsFetches(GameTestHelper helper) {
         floor(helper);
         ServerLevel level = helper.getLevel();
         MinecraftServer server = level.getServer();
@@ -1185,11 +1226,16 @@ public class ScooterCallGameTests {
                 "a fetched dog on a lead moved, set off or was freed");
         helper.assertValueEqual(record.fetchesRestUntil(), server.getTickCount() + ScooterCall.FETCH_COOLDOWN_TICKS,
                 "the tick fetches rest until after finding him on a lead");
-        // The rest is from fetching only: loaded, he is called as ever.
+        // The rest is from fetching only: loaded, he is called as ever. On his lead that changes nothing.
+        int rest = record.fetchesRestUntil();
         helper.assertValueEqual(ScooterCall.call(friend, record), Outcome.BARKED, "outcome of a call to him on his lead while fetches rest");
+        helper.assertValueEqual(record.fetchesRestUntil(), rest, "the rest after another call to him on his lead");
+        // Off the lead he comes, and that ends the rest: unloaded again, he is fetched at once.
         leashed.removeLeash();
         helper.assertValueEqual(ScooterCall.call(friend, record), Outcome.COMING, "outcome of a call to him loaded while fetches rest");
+        helper.assertValueEqual(record.fetchesRestUntil(), 0, "the rest once a call set him running");
         leashed.discard();
+        helper.assertValueEqual(ScooterCall.call(friend, record), Outcome.FETCHING, "outcome of a call to him unloaded after he came");
 
         // Found, but the caller has gone.
         ScooterRecord left = newRecord();
@@ -1201,9 +1247,9 @@ public class ScooterCallGameTests {
         late.setNoAi(true);
         ScooterCall.tickFetch(server, left);
         helper.assertTrue(left.fetch() == null && !late.hasAttached(Scooter.COMING), "the fetch went on for a caller who has gone");
-        helper.assertValueEqual(left.fetchesRestUntil(), server.getTickCount() + ScooterCall.FETCH_COOLDOWN_TICKS,
-                "the tick fetches rest until after his caller left");
+        helper.assertValueEqual(left.fetchesRestUntil(), 0, "the rest after a fetch whose caller left");
         late.discard();
+        helper.assertValueEqual(ScooterCall.call(owner, left), Outcome.FETCHING, "outcome of his owner's call after a fetch whose caller left");
 
         // No known position (a record from before positions were kept, and a friend added since).
         CompoundTag old = new CompoundTag();
@@ -1218,8 +1264,7 @@ public class ScooterCallGameTests {
         List<Object> second = drainPackets(friend);
         List<String> logged = warnings.close().stream().filter(line -> line.contains("no known position")).toList();
         helper.assertTrue(nowhere.fetch() == null, "a fetch was started with nowhere to look");
-        helper.assertValueEqual(nowhere.fetchesRestUntil(), server.getTickCount() + ScooterCall.FETCH_COOLDOWN_TICKS,
-                "the tick fetches rest until with nowhere to look");
+        helper.assertValueEqual(nowhere.fetchesRestUntil(), 0, "the rest with nowhere to look");
         for (List<Object> packets : List.of(first, second)) {
             List<ClientboundSoundPacket> heard = sounds(packets);
             helper.assertTrue(heard.size() == 1 && isBark(heard.get(0)), "sounds for a call with nowhere to look: " + heard.size());
@@ -1321,6 +1366,72 @@ public class ScooterCallGameTests {
         helper.assertFalse(stranger.interactOn(plain, InteractionHand.MAIN_HAND, plain.position()).consumesAction(),
                 "a stranger's click on a plain wolf with the bag was taken");
         helper.assertTrue(plain.isOrderedToSit(), "a stranger's click with the bag changed a plain wolf's sit");
+        leave(helper, owner, stranger);
+        helper.succeed();
+    }
+
+    /**
+     * While the bag cools down its use passes, and the game then tries the click with
+     * the off hand. With the bag in the main hand that click passes through him too: a
+     * second click (or a held button) neither sits nor stands him, and a dye in the off
+     * hand does not reach his collar. With the bag in the off hand the main hand goes
+     * first, as over any off-hand item: his owner's click is vanilla's sit and stand.
+     */
+    @GameTest(padding = PADDING)
+    public void aClickWhileTheBagCoolsDownIsNotAClickOnHimEither(GameTestHelper helper) {
+        floor(helper);
+        ServerPlayer owner = playerAt(helper, new Vec3(1.5, 1.0, 1.5));
+        ServerPlayer stranger = playerAt(helper, new Vec3(1.5, 1.0, 5.5));
+        Wolf scooter = makeScooter(helper, owner, new Vec3(3.5, 1.0, 3.5));
+        Wolf plain = sittingWolf(helper, owner, new Vec3(5.5, 1.0, 5.5));
+        scooter.setNoAi(true);
+        ItemStack bag = new ItemStack(Scooter.TREATS);
+        ItemStack dye = new ItemStack(Items.DYE.pick(DyeColor.BLUE));
+        owner.setItemInHand(InteractionHand.MAIN_HAND, bag);
+        owner.setItemInHand(InteractionHand.OFF_HAND, dye);
+        owner.getCooldowns().addCooldown(bag, DogTreatsItem.COOLDOWN_TICKS);
+        DyeColor collar = scooter.getCollarColor();
+        helper.assertTrue(collar != DyeColor.BLUE, "control: his collar is already blue");
+        for (boolean sitting : List.of(true, false)) {
+            reset(scooter, sitting);
+            for (int click = 1; click <= 2; click++) {
+                helper.assertFalse(rightClick(owner, scooter), "click " + click + " on him while the bag cools down was taken");
+                helper.assertTrue(scooter.isOrderedToSit() == sitting && scooter.isInSittingPose() == sitting,
+                        "click " + click + " while the bag cools down changed his sit (was sitting: " + sitting + ")");
+                helper.assertValueEqual(scooter.getCollarColor(), collar, "his collar after click " + click + " with a dye in the off hand");
+                helper.assertValueEqual(dye.getCount(), 1, "dyes left after click " + click);
+            }
+        }
+        // Control: the same off-hand click does dye a plain wolf's collar.
+        helper.assertTrue(owner.interactOn(plain, InteractionHand.OFF_HAND, plain.position()).consumesAction(),
+                "control: the off hand's dye was not taken by a plain wolf");
+        helper.assertValueEqual(plain.getCollarColor(), DyeColor.BLUE, "control: a plain wolf's collar after the off hand's dye");
+        // And a plain wolf takes the whole click with its owner's main hand, bag or no bag.
+        helper.assertTrue(rightClick(owner, plain), "a plain wolf's owner's click while the bag cools down was not taken");
+        helper.assertFalse(plain.isOrderedToSit(), "a plain wolf's owner's click while the bag cools down did not stand it");
+
+        // The bag in the off hand: the main hand goes first.
+        owner.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
+        owner.setItemInHand(InteractionHand.OFF_HAND, bag);
+        reset(scooter, true);
+        helper.assertTrue(rightClick(owner, scooter), "his owner's empty main hand, with the bag in the other, was not taken");
+        helper.assertFalse(scooter.isOrderedToSit(), "his owner's empty main hand, with the bag in the other, did not stand him");
+        // The one click of his owner's that vanilla lets through the main hand is a dye of
+        // the colour his collar already is: the off hand's bag is then held out to him too.
+        owner.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.DYE.pick(scooter.getCollarColor())));
+        reset(scooter, true);
+        for (InteractionHand hand : InteractionHand.values()) {
+            helper.assertFalse(owner.interactOn(scooter, hand, scooter.position()).consumesAction(),
+                    "his owner's click on him (" + hand + ") with the bag in the off hand, past a spent dye, was taken");
+        }
+        helper.assertTrue(scooter.isOrderedToSit(), "the bag in the off hand, past a spent dye, changed his sit");
+        // Someone whose main-hand click he ignores anyway reaches the bag in the off hand.
+        stranger.setItemInHand(InteractionHand.OFF_HAND, new ItemStack(Scooter.TREATS));
+        for (InteractionHand hand : InteractionHand.values()) {
+            helper.assertFalse(stranger.interactOn(scooter, hand, scooter.position()).consumesAction(),
+                    "a stranger's click on him (" + hand + ") with the bag in the off hand was taken");
+        }
+        helper.assertTrue(scooter.isOrderedToSit(), "a stranger's click changed his sit");
         leave(helper, owner, stranger);
         helper.succeed();
     }
@@ -1549,6 +1660,24 @@ public class ScooterCallGameTests {
     /** Nothing in {@code packets} would show the player any words. */
     static void assertNothingSaid(GameTestHelper helper, List<Object> packets, String after) {
         helper.assertValueEqual(messages(packets).size(), 0, "messages shown to the player after " + after);
+    }
+
+    /**
+     * A right-click on an entity as the game makes it: each hand in turn, first the click
+     * on the entity, then the use of what the hand holds, until one of them is taken.
+     * Returns whether anything took it.
+     */
+    static boolean rightClick(ServerPlayer player, Entity entity) {
+        for (InteractionHand hand : InteractionHand.values()) {
+            if (player.interactOn(entity, hand, entity.position()).consumesAction()) {
+                return true;
+            }
+            ItemStack held = player.getItemInHand(hand);
+            if (!held.isEmpty() && player.gameMode.useItem(player, player.level(), held, hand).consumesAction()) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** A Scooter of {@code owner}'s recorded at {@code at} who is not in the level: to the record, a dog whose chunk is not loaded. */

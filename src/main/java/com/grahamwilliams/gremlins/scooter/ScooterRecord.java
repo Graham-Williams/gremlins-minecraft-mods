@@ -71,6 +71,8 @@ public final class ScooterRecord extends SavedData {
     private @Nullable Fetch fetch;
     /** Not saved: server tick count before which no new fetch is started. */
     private int fetchesRestUntil;
+    /** Not saved: a call has found this record with nowhere to look for him (it is logged once, not per call). */
+    private boolean nowhereToLook;
     /** Not saved: retired wolves that have loaded and are removed at the end of the tick. */
     private final List<Wolf> leaving = new ArrayList<>();
 
@@ -234,6 +236,13 @@ public final class ScooterRecord extends SavedData {
 
     void restFetches(int untilTick) {
         this.fetchesRestUntil = untilTick;
+    }
+
+    /** True the first time it is asked: the warning for it is logged once, not per call. */
+    boolean firstCallWithNowhereToLook() {
+        boolean first = !nowhereToLook;
+        nowhereToLook = true;
+        return first;
     }
 
     private static GlobalPos positionOf(Wolf wolf) {

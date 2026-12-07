@@ -66,11 +66,19 @@ public abstract class WolfMixin extends TamableAnimal {
      * the bag, which rattles and gives him his treat. Otherwise his owner's click would
      * sit or stand him (vanilla) and the bag would never be used. Both sides, so the
      * client goes on to use the bag too.
+     *
+     * <p>With the bag in the main hand the off hand's click passes as well. A use that
+     * passes makes the game try the click again with the other hand, and the bag's use
+     * passes while it is on cooldown: a second click, or a held button, would otherwise
+     * reach vanilla through the off hand and sit or stand him, or dye his collar with
+     * what that hand holds. With the bag in the off hand the main hand still goes first,
+     * as it does over any off-hand item: his owner's click is vanilla's.
      */
     @Inject(method = "mobInteract", at = @At("HEAD"), cancellable = true)
     private void gremlins$treatsPassThroughPet(Player player, InteractionHand hand,
                                                CallbackInfoReturnable<InteractionResult> cir) {
-        if (Scooter.isScooter(this) && player.getItemInHand(hand).is(Scooter.TREATS)) {
+        if (Scooter.isScooter(this)
+                && (player.getItemInHand(hand).is(Scooter.TREATS) || player.getMainHandItem().is(Scooter.TREATS))) {
             cir.setReturnValue(InteractionResult.PASS);
         }
     }

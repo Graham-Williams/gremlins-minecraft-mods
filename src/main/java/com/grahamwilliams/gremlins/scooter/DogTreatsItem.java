@@ -29,7 +29,8 @@ import org.jspecify.annotations.Nullable;
  *       whoever they are; he runs over, barking, and sits;</li>
  *   <li>if he does not listen to the shaker (they are neither his owner nor a friend),
  *       nothing more: the bag only rattles;</li>
- *   <li>if he is within {@link ScooterCall#NEAR_RANGE} blocks, gives him a treat;</li>
+ *   <li>if he is within {@link ScooterCall#NEAR_RANGE} blocks or within the shaker's reach
+ *       for a click, gives him a treat;</li>
  *   <li>otherwise calls him to the shaker, from any distance and any dimension.</li>
  * </ul>
  *
@@ -84,8 +85,11 @@ public class DogTreatsItem extends Item {
         if (!ScooterCall.listensTo(player, scooter, record)) {
             return;
         }
+        // Close by, or within the reach of a click (a creative player's is longer, and it is
+        // measured from the eyes): a bag held out to him must never call him instead.
         if (scooter != null && scooter.level() == player.level()
-                && scooter.distanceTo(player) <= ScooterCall.NEAR_RANGE) {
+                && (scooter.distanceTo(player) <= ScooterCall.NEAR_RANGE
+                        || player.isWithinEntityInteractionRange(scooter, 0.0))) {
             ScooterCall.treat(scooter);
         } else {
             ScooterCall.call(player, record);
