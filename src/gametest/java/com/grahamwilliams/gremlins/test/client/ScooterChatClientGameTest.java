@@ -1,6 +1,7 @@
 package com.grahamwilliams.gremlins.test.client;
 
 import com.grahamwilliams.gremlins.scooter.Scooter;
+import com.grahamwilliams.gremlins.scooter.ScooterRecord;
 import com.grahamwilliams.gremlins.scooter.ScooterState.Trick;
 import java.util.Set;
 import java.util.UUID;
@@ -21,9 +22,9 @@ import net.minecraft.world.item.ItemStack;
 
 /**
  * End to end: real chat typed on the client reaches the server's chat path, changes
- * Scooter's trick state, and the change syncs back to the client. The server game
- * tests call {@code ScooterTricks.onChat} directly, so they cannot catch a break
- * anywhere along this path. Run with {@code ./gradlew runClientGameTest}.
+ * Scooter's trick state, and the change syncs back to the client; and his name yelled
+ * in real chat calls him over. The server game tests call {@code ScooterTricks.onChat}
+ * directly, so they cannot catch a break anywhere along this path. Run with {@code ./gradlew runClientGameTest}.
  */
 public class ScooterChatClientGameTest implements FabricClientGameTest {
     private static final int TIMEOUT = 100;
@@ -128,6 +129,23 @@ public class ScooterChatClientGameTest implements FabricClientGameTest {
             context.runOnClient(minecraft -> minecraft.player.connection.sendChat("lie down"));
             awaitServer(context, world, id, wolf -> Scooter.state(wolf).trick() == Trick.LIE_DOWN,
                     "'lie down' in a second world did not lay him down");
+
+            // The yell: his name typed in chat from 10 blocks away brings him over. He is
+            // the world's recorded Scooter for this, as one summoned by the treats is.
+            world.getServer().runOnServer(server -> {
+                ServerPlayer player = server.getPlayerList().getPlayers().get(0);
+                ScooterRecord.get(server).set((Wolf) server.overworld().getEntity(id));
+                player.teleportTo(player.level(), player.getX(), player.getY(), player.getZ() - 10.0,
+                        Set.of(), 0.0F, 30.0F, true);
+            });
+            chat(context, "Scoooter!");
+            awaitServer(context, world, id, wolf -> wolf.hasAttached(Scooter.COMING) && !wolf.isOrderedToSit(),
+                    "his name in chat did not call him");
+            awaitServer(context, world, id, wolf -> !wolf.hasAttached(Scooter.COMING)
+                            && wolf.distanceTo(wolf.level().getServer().getPlayerList().getPlayers().get(0)) <= 4.0
+                            && !wolf.isOrderedToSit(),
+                    "he did not run to his owner and stay standing");
+            awaitClient(context, id, Trick.NONE, "the end of lying down did not reach the client");
         }
     }
 

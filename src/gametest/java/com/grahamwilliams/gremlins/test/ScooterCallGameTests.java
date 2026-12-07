@@ -744,8 +744,7 @@ public class ScooterCallGameTests {
     public void anUnloadedDogIsFetchedThroughTheWorldRecord(GameTestHelper helper) {
         ServerLevel level = helper.getLevel();
         MinecraftServer server = level.getServer();
-        ScooterRecord record = ScooterRecord.get(server);
-        record.clear();
+        ScooterRecord record = worldRecord(server);
         BlockPos away = helper.absolutePos(new BlockPos(3000, 1, 0));
         // Two spots in one chunk, well inside it.
         BlockPos recorded = new BlockPos((away.getX() & ~15) + 4, away.getY(), (away.getZ() & ~15) + 8);
@@ -814,8 +813,7 @@ public class ScooterCallGameTests {
     public void treatsWorkThroughTheRealUsePath(GameTestHelper helper) {
         ServerLevel level = helper.getLevel();
         MinecraftServer server = level.getServer();
-        ScooterRecord record = ScooterRecord.get(server);
-        record.clear();
+        ScooterRecord record = worldRecord(server);
         arena(helper, () -> {
             ServerPlayer shaker = playerAt(helper, new Vec3(4.5, 1.0, 4.5));
             ItemStack bag = new ItemStack(Scooter.TREATS);
@@ -854,6 +852,25 @@ public class ScooterCallGameTests {
     /** A record of the test's own, never the world's: keeps parallel tests apart. */
     static ScooterRecord newRecord() {
         return ScooterRecord.TYPE.constructor().get();
+    }
+
+    /**
+     * The world's own record, emptied: nothing recorded and nothing retired. The test
+     * world is kept between runs, so whatever an earlier, failed run left in the record
+     * must not reach this one. (Nothing in the mod takes a UUID off the retired list
+     * but removing its dog, hence the reflection.)
+     */
+    static ScooterRecord worldRecord(MinecraftServer server) {
+        ScooterRecord record = ScooterRecord.get(server);
+        record.clear();
+        try {
+            Field retired = ScooterRecord.class.getDeclaredField("retired");
+            retired.setAccessible(true);
+            ((Set<?>) retired.get(record)).clear();
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException("cannot empty the world's record", e);
+        }
+        return record;
     }
 
     /**

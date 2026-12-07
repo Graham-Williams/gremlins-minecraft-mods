@@ -18,6 +18,7 @@ import static com.grahamwilliams.gremlins.test.ScooterCallGameTests.soundPackets
 import static com.grahamwilliams.gremlins.test.ScooterCallGameTests.sounds;
 import static com.grahamwilliams.gremlins.test.ScooterCallGameTests.watch;
 import static com.grahamwilliams.gremlins.test.ScooterCallGameTests.whenTicking;
+import static com.grahamwilliams.gremlins.test.ScooterCallGameTests.worldRecord;
 import static com.grahamwilliams.gremlins.test.ScooterGameTests.PADDING;
 import static com.grahamwilliams.gremlins.test.ScooterGameTests.assertTrick;
 import static com.grahamwilliams.gremlins.test.ScooterGameTests.capture;
@@ -321,6 +322,33 @@ public class ScooterRulesGameTests {
         });
     }
 
+    /**
+     * Being out of sight comes before being able to walk over: with a wall right across
+     * the arena, every spot beyond it is hidden but cut off, every spot on the player's
+     * side is in the open and behind them, and he is put beyond the wall.
+     */
+    @GameTest(padding = ARENA_PADDING, maxTicks = 100)
+    public void theSpotIsOutOfSightEvenWhenHeCannotWalkFromIt(GameTestHelper helper) {
+        arena(helper, () -> {
+            for (int y = 1; y <= 3; y++) {
+                for (int z = -ScooterCallGameTests.ARENA_REACH; z <= 7 + ScooterCallGameTests.ARENA_REACH; z++) {
+                    helper.setBlock(10, y, z, Blocks.STONE);
+                }
+            }
+            ServerPlayer player = playerAt(helper, new Vec3(4.5, 1.0, 4.5));
+            player.snapTo(player.getX(), player.getY(), player.getZ(), -90.0F, 0.0F); // facing the wall
+            player.setYHeadRot(-90.0F);
+            Vec3 origin = helper.absoluteVec(Vec3.ZERO);
+            for (int i = 0; i < 20; i++) {
+                Vec3 spot = ScooterCall.spotNear(player).subtract(origin);
+                helper.assertTrue(spot.x > 11.0 && spot.y < 2.0, "a spot on the player's side of the wall at " + spot);
+                helper.assertFalse(canSee(player, spot.add(origin)), "a spot in plain view at " + spot);
+            }
+            leave(helper, player);
+            helper.succeed();
+        });
+    }
+
     // ----------------------------------------------------------------- reset
 
     /**
@@ -443,8 +471,7 @@ public class ScooterRulesGameTests {
     public void aDogResetWhileUnloadedIsRemovedWhenHisChunkLoads(GameTestHelper helper) {
         ServerLevel level = helper.getLevel();
         MinecraftServer server = level.getServer();
-        ScooterRecord record = ScooterRecord.get(server);
-        record.clear();
+        ScooterRecord record = worldRecord(server);
         BlockPos away = helper.absolutePos(new BlockPos(3000, 1, 0));
         BlockPos home = new BlockPos((away.getX() & ~15) + 8, away.getY(), (away.getZ() & ~15) + 8);
         ServerPlayer owner = (ServerPlayer) helper.makeMockServerPlayer(GameType.SURVIVAL);

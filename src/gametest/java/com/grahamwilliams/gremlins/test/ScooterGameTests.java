@@ -113,8 +113,7 @@ public class ScooterGameTests {
     @GameTest(padding = PADDING, maxTicks = 40)
     public void collarSummonsOnceAndCommandsRespectTheRecord(GameTestHelper helper) {
         ServerLevel level = helper.getLevel();
-        ScooterRecord record = ScooterRecord.get(level.getServer());
-        record.clear();
+        ScooterRecord record = ScooterCallGameTests.worldRecord(level.getServer());
         // In the player list (with a connection), since a refused collar sends an action-bar message.
         ServerPlayer owner = helper.makeMockServerPlayerInLevel();
         owner.setGameMode(GameType.SURVIVAL);
@@ -969,6 +968,7 @@ public class ScooterGameTests {
         float health = rabbit.getHealth();
         drainPackets(owner);
         helper.runBeforeTestEnd(() -> helper.getLevel().getServer().getPlayerList().remove(owner));
+        long[] lockedOnAt = {-1};
         long[] caughtAt = {-1};
         double[] travelled = {0.0};
         Vec3[] last = {scooter.position()};
@@ -990,6 +990,9 @@ public class ScooterGameTests {
             last[0] = scooter.position();
             List<Identifier> now = soundsHeard(owner);
             heard.addAll(now);
+            if (lockedOnAt[0] < 0 && now.contains(Scooter.GROWL.location())) {
+                lockedOnAt[0] = helper.getTick(); // the growl he gives as the chase starts
+            }
             if (helper.getTick() >= 170) {
                 lateNoises[0] += (int) now.stream()
                         .filter(id -> id.equals(Scooter.BARK.location()) || id.equals(Scooter.GROWL.location())).count();
@@ -998,9 +1001,14 @@ public class ScooterGameTests {
             helper.assertValueEqual(rabbit.getHealth(), health, "the rabbit's health");
         });
         helper.runAtTickTime(220, () -> {
-            // 3 s: the chase starts on a throttled 1-in-5 roll and repaths, so allow slack.
-            helper.assertTrue(caughtAt[0] >= 0 && caughtAt[0] <= 60,
-                    "Scooter did not catch up with the rabbit within 60 ticks (caught at " + caughtAt[0] + ")");
+            // The chase starts on a throttled 1-in-5 roll, so when it starts is left to
+            // chance (in time for the checks from 8.5 s on, bar a one-in-a-million run of
+            // bad rolls); once he has locked on he must be at the rabbit within 2.5 s.
+            helper.assertTrue(lockedOnAt[0] >= 0 && lockedOnAt[0] <= 120,
+                    "Scooter did not go for the rabbit within 120 ticks (locked on at " + lockedOnAt[0] + ")");
+            helper.assertTrue(caughtAt[0] >= 0 && caughtAt[0] <= lockedOnAt[0] + 50,
+                    "Scooter did not catch up with the rabbit within 50 ticks of locking on at "
+                            + lockedOnAt[0] + " (caught at " + caughtAt[0] + ")");
             helper.assertTrue(travelled[0] > 1.5,
                     "Scooter stood still by the rabbit (moved " + travelled[0] + " blocks in the last 2.5 s)");
             long barks = heard.stream().filter(Scooter.BARK.location()::equals).count();
