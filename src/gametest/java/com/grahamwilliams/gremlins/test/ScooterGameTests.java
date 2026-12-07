@@ -3,6 +3,7 @@ package com.grahamwilliams.gremlins.test;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.grahamwilliams.gremlins.Gremlins;
+import com.grahamwilliams.gremlins.client.ScooterHatSpec;
 import com.grahamwilliams.gremlins.scooter.ScootersCollarItem;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.Unpooled;
@@ -15,6 +16,7 @@ import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.NbtOps;
@@ -46,6 +48,8 @@ import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.commands.CommandSource;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.GlobalPos;
+import net.minecraft.core.UUIDUtil;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.gametest.framework.GameTestHelper;
@@ -92,9 +96,17 @@ import net.minecraft.world.phys.Vec3;
  * {@link Scooter#makeScooter}); and every test that creates a Scooter uses
  * {@link #PADDING}, so test areas sit more than {@link ScooterTricks#RANGE} blocks apart
  * and one test's chat or quarry never reaches another test's dog.
+ *
+ * <p>He only listens to his owner and his friends. The trick tests here are about the
+ * tricks, not about who may ask, so their speakers are friends in {@link #FRIENDS}, a
+ * record of the tests' own that every chat message here is heard against (it only ever
+ * gains friends, so sharing it is safe). Who he listens to is tested in
+ * {@link ScooterCallGameTests}.
  */
 public class ScooterGameTests {
-    private static final int PADDING = 10;
+    static final int PADDING = 10;
+    /** The record the trick tests' chat is heard against: it holds their speakers as friends, and no dog. */
+    static final ScooterRecord FRIENDS = ScooterRecord.TYPE.constructor().get();
 
     // ---------------------------------------------------------- collar + record
 
@@ -146,7 +158,9 @@ public class ScooterGameTests {
         helper.assertValueEqual(scootersNear(helper, at), 1, "Scooters after the second collar");
         helper.assertValueEqual(record.scooter().get(), scooter.getUUID(), "recorded Scooter after the second collar");
 
-        // Commands: give refuses while he exists; reset is op-only; reset clears; give then works.
+        // Commands: give hands out Dog Treats (never the collar, never refused, never
+        // naming him); friend, unfriend and hat change him and the record; reset starts
+        // over. All are op-only and none is broadcast to other operators.
         ServerPlayer recipient = owner;
         try {
             List<String> output = new ArrayList<>();
@@ -158,27 +172,104 @@ public class ScooterGameTests {
             String give = "gremlins gift";
 
             level.getServer().getCommands().performPrefixedCommand(op, give);
-            helper.assertValueEqual(output, List.of(ScooterCommand.GIVE_REFUSED), "give output while Scooter exists");
-            helper.assertValueEqual(collarsHeld(recipient), 0, "collars given while Scooter exists");
+            helper.assertValueEqual(output, List.of(ScooterCommand.GAVE + recipient.getName().getString()),
+                    "give output while Scooter exists");
+            helper.assertFalse(output.get(0).toLowerCase(java.util.Locale.ROOT).contains("scooter"),
+                    "give feedback names him: " + output);
+            helper.assertValueEqual(treatsHeld(recipient), 1, "bags of treats given while Scooter exists");
+            helper.assertValueEqual(collarsHeld(recipient), 0, "collars given by the gift command");
 
+            level.getServer().getCommands().performPrefixedCommand(
+                    capture(level, new ArrayList<>()).withPermission(PermissionSet.NO_PERMISSIONS), give);
+            helper.assertValueEqual(treatsHeld(recipient), 1, "bags of treats given to a source with no permissions");
             level.getServer().getCommands().performPrefixedCommand(
                     capture(level, new ArrayList<>()).withPermission(PermissionSet.NO_PERMISSIONS),
                     "gremlins gift reset");
             helper.assertTrue(record.exists(), "a source with no permissions reset the record");
 
             output.clear();
-            // Other operators must not see reset or give feedback: make the recipient an
+            // Other operators must not see any of the feedback: make the recipient an
             // operator and watch its packets (the command's own source is the capture).
             level.getServer().getPlayerList().op(recipient.nameAndId());
             systemMessagesReceived(recipient); // drain
+            String name = recipient.getName().getString();
+            CommandSourceStack nobody = capture(level, new ArrayList<>())
+                    .withEntity(recipient).withPermission(PermissionSet.NO_PERMISSIONS);
+            // @s, not a name: see above.
+            level.getServer().getCommands().performPrefixedCommand(nobody, "gremlins gift friend @s");
+            helper.assertValueEqual(record.friends(), Set.of(), "friends added by a source with no permissions");
+            level.getServer().getCommands().performPrefixedCommand(op, "gremlins gift friend @s");
+            helper.assertValueEqual(record.friends(), Set.of(recipient.getUUID()), "friends after the friend command");
+            level.getServer().getCommands().performPrefixedCommand(op, "gremlins gift friend @s");
+            level.getServer().getCommands().performPrefixedCommand(nobody, "gremlins gift unfriend @s");
+            helper.assertValueEqual(record.friends(), Set.of(recipient.getUUID()),
+                    "friends after an unfriend by a source with no permissions");
+            level.getServer().getCommands().performPrefixedCommand(op, "gremlins gift unfriend @s");
+            helper.assertValueEqual(record.friends(), Set.of(), "friends after the unfriend command");
+            level.getServer().getCommands().performPrefixedCommand(op, "gremlins gift unfriend @s");
+            helper.assertValueEqual(output, List.of(ScooterCommand.FRIEND_ADDED + name, ScooterCommand.FRIEND_ALREADY + name,
+                    ScooterCommand.FRIEND_REMOVED + name, ScooterCommand.FRIEND_NOT + name), "friend and unfriend output");
+            output.clear();
+
+            helper.assertTrue(Scooter.state(scooter).hat(), "control: a summoned Scooter has no hat");
+            level.getServer().getCommands().performPrefixedCommand(nobody, "gremlins gift hat off");
+            helper.assertTrue(Scooter.state(scooter).hat(), "a source with no permissions took his hat off");
+            level.getServer().getCommands().performPrefixedCommand(op, "gremlins gift hat off");
+            helper.assertFalse(Scooter.state(scooter).hat(), "the hat is still on after 'hat off'");
+            level.getServer().getCommands().performPrefixedCommand(op, "gremlins gift hat on");
+            helper.assertTrue(Scooter.state(scooter).hat(), "the hat is still off after 'hat on'");
+            helper.assertValueEqual(output, List.of(ScooterCommand.HAT_OFF, ScooterCommand.HAT_ON), "hat output");
+            output.clear();
+
+            // Reset starts over: the record, his friends, and the dog himself.
+            level.getServer().getCommands().performPrefixedCommand(op, "gremlins gift friend @s");
+            output.clear();
             level.getServer().getCommands().performPrefixedCommand(op, "gremlins gift reset");
             helper.assertValueEqual(output, List.of(ScooterCommand.RESET_DONE), "reset output");
             helper.assertFalse(record.exists(), "reset did not clear the record");
+            helper.assertValueEqual(record.friends(), Set.of(), "friends after reset");
+            helper.assertTrue(scooter.isRemoved(), "reset left the dog in the world");
+            helper.assertValueEqual(record.retired(), Set.of(), "retired UUIDs after resetting a loaded dog");
+            output.clear();
+
+            // With nothing recorded, friend and hat fail cleanly.
+            level.getServer().getCommands().performPrefixedCommand(op, "gremlins gift friend @s");
+            level.getServer().getCommands().performPrefixedCommand(op, "gremlins gift unfriend @s");
+            level.getServer().getCommands().performPrefixedCommand(op, "gremlins gift hat on");
+            helper.assertValueEqual(output, List.of(ScooterCommand.NO_RECORD, ScooterCommand.NO_RECORD,
+                    ScooterCommand.NO_RECORD), "friend, unfriend and hat output with nothing recorded");
+            helper.assertValueEqual(record.friends(), Set.of(), "friends added with nothing recorded");
+            output.clear();
+
+            // Recorded but not loaded: the hat cannot change, friends can, and reset
+            // retires his UUID so he is removed when he loads.
+            Wolf away = EntityTypes.WOLF.create(level, EntitySpawnReason.MOB_SUMMONED);
+            Scooter.makeScooter(away, owner);
+            record.set(away);
+            level.getServer().getCommands().performPrefixedCommand(op, "gremlins gift hat off");
+            helper.assertTrue(Scooter.state(away).hat(), "the hat of a dog that is not loaded changed");
+            level.getServer().getCommands().performPrefixedCommand(op, "gremlins gift friend @s");
+            level.getServer().getCommands().performPrefixedCommand(op, "gremlins gift reset");
+            helper.assertValueEqual(output, List.of(ScooterCommand.NOT_LOADED, ScooterCommand.FRIEND_ADDED + name,
+                    ScooterCommand.RESET_DONE), "hat, friend and reset output while he is not loaded");
+            helper.assertFalse(record.exists(), "reset did not clear the record of a dog that is not loaded");
+            helper.assertValueEqual(record.friends(), Set.of(), "friends after resetting a dog that is not loaded");
+            helper.assertValueEqual(record.retired(), Set.of(away.getUUID()), "retired UUIDs after resetting him unloaded");
+            record.loaded(away);
+            helper.assertValueEqual(record.removeLeaving(), 1, "retired dogs removed as he loaded");
+            helper.assertTrue(away.isRemoved(), "the retired dog was not removed");
+            helper.assertValueEqual(record.retired(), Set.of(), "retired UUIDs once he was removed");
+            for (String feedback : List.of(ScooterCommand.FRIEND_ADDED, ScooterCommand.FRIEND_ALREADY,
+                    ScooterCommand.FRIEND_REMOVED, ScooterCommand.FRIEND_NOT, ScooterCommand.HAT_ON, ScooterCommand.HAT_OFF,
+                    ScooterCommand.NO_RECORD, ScooterCommand.NOT_LOADED)) {
+                helper.assertFalse(feedback.toLowerCase(java.util.Locale.ROOT).contains("scooter"),
+                        "command feedback names him: " + feedback);
+            }
 
             level.getServer().getCommands().performPrefixedCommand(op, give);
-            helper.assertValueEqual(collarsHeld(recipient), 1, "collars given after reset");
+            helper.assertValueEqual(treatsHeld(recipient), 2, "bags of treats after a second give");
             helper.assertValueEqual(systemMessagesReceived(recipient), 0,
-                    "admin broadcasts another operator saw from reset and give");
+                    "admin broadcasts another operator saw from friend, unfriend, hat, reset and give");
             output.clear();
             level.getServer().getCommands().performPrefixedCommand(op, "weather clear");
             helper.assertValueEqual(systemMessagesReceived(recipient), 1,
@@ -209,6 +300,7 @@ public class ScooterGameTests {
     public void collarIsHiddenAndCommandsDoNotNameHim(GameTestHelper helper) {
         TagKey<Item> hidden = TagKey.create(Registries.ITEM, Identifier.fromNamespaceAndPath("c", "hidden_from_recipe_viewers"));
         helper.assertTrue(new ItemStack(Scooter.COLLAR).is(hidden), "the collar is not hidden from recipe viewers");
+        helper.assertTrue(new ItemStack(Scooter.TREATS).is(hidden), "the treats are not hidden from recipe viewers");
         var root = helper.getLevel().getServer().getCommands().getDispatcher().getRoot().getChild(Gremlins.MOD_ID);
         helper.assertTrue(root != null, "/gremlins is not registered");
         List<String> literals = new ArrayList<>();
@@ -240,7 +332,7 @@ public class ScooterGameTests {
         ServerLevel level = helper.getLevel();
         ServerPlayer owner = (ServerPlayer) helper.makeMockServerPlayer(GameType.SURVIVAL);
         Wolf scooter = makeScooter(helper, owner, new Vec3(2.5, 1.0, 2.5));
-        Scooter.setState(scooter, new ScooterState(Trick.LIE_DOWN, 1234L));
+        Scooter.setState(scooter, new ScooterState(Trick.LIE_DOWN, 1234L, true));
 
         TagValueOutput out = TagValueOutput.createWithContext(ProblemReporter.DISCARDING, level.registryAccess());
         scooter.saveWithoutId(out);
@@ -252,7 +344,7 @@ public class ScooterGameTests {
         helper.assertTrue(loaded instanceof Wolf, "reloaded entity is not a wolf: " + loaded);
         Wolf copy = (Wolf) loaded;
         assertIsScooter(helper, copy, owner);
-        helper.assertValueEqual(Scooter.state(copy), new ScooterState(Trick.LIE_DOWN, 1234L), "reloaded trick state");
+        helper.assertValueEqual(Scooter.state(copy), new ScooterState(Trick.LIE_DOWN, 1234L, true), "reloaded trick state");
         helper.succeed();
     }
 
@@ -345,19 +437,116 @@ public class ScooterGameTests {
     public void recordRoundTripsAndMarksItselfDirty(GameTestHelper helper) {
         ScooterRecord record = ScooterRecord.TYPE.constructor().get();
         helper.assertFalse(record.isDirty(), "a new record is dirty");
-        UUID id = UUID.randomUUID();
-        record.set(id);
+        Wolf wolf = helper.spawnWithNoFreeWill(EntityTypes.WOLF, new Vec3(2.5, 1.0, 2.5));
+        GlobalPos at = GlobalPos.of(helper.getLevel().dimension(), wolf.blockPosition());
+        ServerPlayer owner = (ServerPlayer) helper.makeMockServerPlayer(GameType.SURVIVAL);
+        wolf.tame(owner);
+        UUID friend = UUID.randomUUID();
+        UUID gone = UUID.randomUUID();
+        record.set(wolf);
         helper.assertTrue(record.isDirty(), "set did not mark the record dirty");
+        helper.assertValueEqual(record.lastSeen(), Optional.of(at), "where a newly recorded dog was last seen");
+        helper.assertValueEqual(record.owner(), Optional.of(owner.getUUID()), "a newly recorded dog's owner");
+        record.setDirty(false);
+        helper.assertTrue(record.addFriend(friend) && record.isDirty(), "a new friend did not mark the record dirty");
+        helper.assertTrue(record.addFriend(gone) && record.removeFriend(gone), "control: a friend added and removed");
+        record.setDirty(false);
+        helper.assertFalse(record.addFriend(friend) || record.removeFriend(gone) || record.isDirty(),
+                "a friend change that changed nothing was reported or marked the record dirty");
         Tag saved = ScooterRecord.TYPE.codec().encodeStart(NbtOps.INSTANCE, record).getOrThrow();
         ScooterRecord loaded = ScooterRecord.TYPE.codec().parse(NbtOps.INSTANCE, saved).getOrThrow();
-        helper.assertValueEqual(loaded.scooter(), Optional.of(id), "reloaded record");
+        helper.assertValueEqual(loaded.scooter(), Optional.of(wolf.getUUID()), "reloaded record");
+        helper.assertValueEqual(loaded.lastSeen(), Optional.of(at), "reloaded last-seen position");
+        helper.assertValueEqual(loaded.owner(), Optional.of(owner.getUUID()), "reloaded owner");
+        helper.assertValueEqual(loaded.friends(), Set.of(friend), "reloaded friends");
+        helper.assertTrue(loaded.listensTo(owner.getUUID()) && loaded.listensTo(friend) && !loaded.listensTo(gone),
+                "the reloaded record listens to the wrong players");
 
+        // Retiring forgets him like clear, and keeps his UUID to remove him by; both survive a reload.
+        record.setDirty(false);
+        record.retire();
+        helper.assertTrue(record.isDirty(), "retire did not mark the record dirty");
+        helper.assertFalse(record.exists(), "the record still holds him after retire");
+        helper.assertValueEqual(record.retired(), Set.of(wolf.getUUID()), "retired UUIDs");
+        Tag retired = ScooterRecord.TYPE.codec().encodeStart(NbtOps.INSTANCE, record).getOrThrow();
+        helper.assertValueEqual(ScooterRecord.TYPE.codec().parse(NbtOps.INSTANCE, retired).getOrThrow().retired(),
+                Set.of(wolf.getUUID()), "reloaded retired UUIDs");
+
+        record.set(wolf);
+        record.addFriend(friend);
         record.setDirty(false);
         record.clear();
         helper.assertTrue(record.isDirty(), "clear did not mark the record dirty");
+        helper.assertValueEqual(record.lastSeen(), Optional.empty(), "last-seen position after clear");
+        helper.assertValueEqual(record.owner(), Optional.empty(), "owner after clear");
+        helper.assertValueEqual(record.friends(), Set.of(), "friends after clear");
+        helper.assertValueEqual(record.retired(), Set.of(wolf.getUUID()), "retired UUIDs after clear");
         Tag empty = ScooterRecord.TYPE.codec().encodeStart(NbtOps.INSTANCE, record).getOrThrow();
-        helper.assertValueEqual(ScooterRecord.TYPE.codec().parse(NbtOps.INSTANCE, empty).getOrThrow().scooter(),
-                Optional.empty(), "reloaded empty record");
+        ScooterRecord reloaded = ScooterRecord.TYPE.codec().parse(NbtOps.INSTANCE, empty).getOrThrow();
+        helper.assertValueEqual(reloaded.scooter(), Optional.empty(), "reloaded empty record");
+        helper.assertValueEqual(reloaded.lastSeen(), Optional.empty(), "reloaded empty record's position");
+        helper.succeed();
+    }
+
+    /**
+     * A record written before positions, owners, friends and retired UUIDs were kept (a
+     * UUID only) still loads, and so does one in which any of them is unreadable: the
+     * UUID survives and the rest read as unknown or empty.
+     */
+    @GameTest
+    public void recordLoadsWithoutOrWithABadPosition(GameTestHelper helper) {
+        UUID id = UUID.randomUUID();
+        CompoundTag old = new CompoundTag();
+        old.store("pet", UUIDUtil.CODEC, id);
+        ScooterRecord loaded = ScooterRecord.TYPE.codec().parse(NbtOps.INSTANCE, old).getOrThrow();
+        helper.assertValueEqual(loaded.scooter(), Optional.of(id), "UUID of a record saved without a position");
+        helper.assertValueEqual(loaded.lastSeen(), Optional.empty(), "position of a record saved without one");
+        helper.assertValueEqual(loaded.owner(), Optional.empty(), "owner of a record saved without one");
+        helper.assertTrue(loaded.friends().isEmpty() && loaded.retired().isEmpty(),
+                "a record saved without friends or retired UUIDs has some");
+        helper.assertFalse(loaded.listensTo(UUID.randomUUID()), "a record with no owner or friends listens to someone");
+
+        CompoundTag bad = old.copy();
+        bad.putString("last_seen", "somewhere");
+        bad.putString("owner", "someone");
+        bad.putString("friends", "everyone");
+        bad.putString("retired", "no one");
+        ScooterRecord lenient = ScooterRecord.TYPE.codec().parse(NbtOps.INSTANCE, bad).getOrThrow();
+        helper.assertValueEqual(lenient.scooter(), Optional.of(id), "UUID of a record with an unreadable position");
+        helper.assertValueEqual(lenient.lastSeen(), Optional.empty(), "an unreadable position");
+        helper.assertValueEqual(lenient.owner(), Optional.empty(), "an unreadable owner");
+        helper.assertTrue(lenient.friends().isEmpty() && lenient.retired().isEmpty(), "unreadable friends or retired UUIDs");
+        // A record read from disk can still be changed.
+        helper.assertTrue(lenient.addFriend(id), "a loaded record refused a friend");
+        helper.succeed();
+    }
+
+    /** The record follows the recorded dog (and only him) as he moves, marking itself dirty only on a change. */
+    @GameTest
+    public void recordFollowsOnlyTheRecordedDog(GameTestHelper helper) {
+        ScooterRecord record = ScooterRecord.TYPE.constructor().get();
+        Wolf wolf = helper.spawnWithNoFreeWill(EntityTypes.WOLF, new Vec3(2.5, 1.0, 2.5));
+        Wolf other = helper.spawnWithNoFreeWill(EntityTypes.WOLF, new Vec3(6.5, 1.0, 6.5));
+        record.set(wolf);
+        record.setDirty(false);
+        record.seen(wolf);
+        helper.assertFalse(record.isDirty(), "seeing him where he already was marked the record dirty");
+        record.seen(other);
+        helper.assertValueEqual(record.lastSeen().orElseThrow().pos(), wolf.blockPosition(),
+                "last-seen position after another wolf was seen");
+        wolf.snapTo(wolf.getX() + 3.0, wolf.getY(), wolf.getZ(), 0.0F, 0.0F);
+        record.seen(wolf);
+        helper.assertValueEqual(record.lastSeen().orElseThrow().pos(), wolf.blockPosition(),
+                "last-seen position after he moved");
+        helper.assertTrue(record.isDirty(), "his move did not mark the record dirty");
+        // A record from before owners were kept learns his owner the next time he is seen.
+        ServerPlayer owner = (ServerPlayer) helper.makeMockServerPlayer(GameType.SURVIVAL);
+        helper.assertValueEqual(record.owner(), Optional.empty(), "control: the owner of an untamed wolf");
+        wolf.tame(owner);
+        record.setDirty(false);
+        record.seen(wolf);
+        helper.assertValueEqual(record.owner(), Optional.of(owner.getUUID()), "owner after he was seen tamed");
+        helper.assertTrue(record.isDirty(), "learning his owner did not mark the record dirty");
         helper.succeed();
     }
 
@@ -370,8 +559,15 @@ public class ScooterGameTests {
         CompoundTag good = new CompoundTag();
         good.putString("trick", "roll_over");
         good.putLong("start_tick", 7L);
+        // A state saved before the hat existed has no hat field: it reads as no hat.
         helper.assertValueEqual(ScooterState.CODEC.parse(NbtOps.INSTANCE, good).getOrThrow(),
-                new ScooterState(Trick.ROLL_OVER, 7L), "control: a good state");
+                new ScooterState(Trick.ROLL_OVER, 7L, false), "a good state saved before the hat existed");
+        good.putBoolean("hat", true);
+        helper.assertValueEqual(ScooterState.CODEC.parse(NbtOps.INSTANCE, good).getOrThrow(),
+                new ScooterState(Trick.ROLL_OVER, 7L, true), "control: a good state with the hat");
+        good.putString("hat", "santa");
+        helper.assertValueEqual(ScooterState.CODEC.parse(NbtOps.INSTANCE, good).getOrThrow(),
+                new ScooterState(Trick.ROLL_OVER, 7L, false), "a state with an unreadable hat");
 
         ByteBuf buf = Unpooled.buffer();
         ByteBufCodecs.VAR_INT.encode(buf, 99);
@@ -379,6 +575,13 @@ public class ScooterGameTests {
         ByteBuf ok = Unpooled.buffer();
         Trick.STREAM_CODEC.encode(ok, Trick.LIE_DOWN);
         helper.assertValueEqual(Trick.STREAM_CODEC.decode(ok), Trick.LIE_DOWN, "control: a good trick id");
+        for (boolean hat : List.of(true, false)) {
+            ByteBuf wire = Unpooled.buffer();
+            ScooterState sent = new ScooterState(Trick.BANG_BANG, 123456789L, hat);
+            ScooterState.STREAM_CODEC.encode(wire, sent);
+            helper.assertValueEqual(ScooterState.STREAM_CODEC.decode(wire), sent, "state over the network");
+            helper.assertValueEqual(wire.readableBytes(), 0, "bytes left after decoding a state");
+        }
         helper.succeed();
     }
 
@@ -611,10 +814,11 @@ public class ScooterGameTests {
         ServerPlayer owner = (ServerPlayer) helper.makeMockServerPlayer(GameType.SURVIVAL);
         Wolf scooter = makeScooter(helper, owner, new Vec3(2.5, 1.0, 2.5));
         ServerPlayer spectator = (ServerPlayer) helper.makeMockServerPlayer(GameType.SPECTATOR);
+        FRIENDS.addFriend(spectator.getUUID()); // a friend, so only being a spectator is in the way
         Vec3 at = helper.absoluteVec(new Vec3(5.5, 1.0, 2.5));
         spectator.snapTo(at.x, at.y, at.z, 90.0F, 0.0F);
         reset(scooter, false);
-        ScooterTricks.onChat(spectator, "roll over");
+        ScooterTricks.onChat(spectator, "roll over", FRIENDS);
         assertTrick(helper, scooter, Trick.NONE, "roll over from a spectator");
         ServerPlayer player = speakerLookingAt(helper, scooter, new Vec3(5.5, 1.0, 2.5));
         say(scooter, player, "roll over");
@@ -630,12 +834,12 @@ public class ScooterGameTests {
         ServerPlayer second = speakerLookingAt(helper, scooter, new Vec3(5.5, 1.0, 4.5));
         reset(scooter, false);
         say(scooter, first, "speak");
-        ScooterTricks.onChat(first, "lie down"); // straight after: ignored
+        ScooterTricks.onChat(first, "lie down", FRIENDS); // straight after: ignored
         assertTrick(helper, scooter, Trick.SPEAK, "a second command inside the cooldown");
-        ScooterTricks.onChat(second, "lie down"); // someone else: obeyed
+        ScooterTricks.onChat(second, "lie down", FRIENDS); // someone else: obeyed
         assertTrick(helper, scooter, Trick.LIE_DOWN, "another speaker's command during the first one's cooldown");
         helper.runAfterDelay(ScooterTricks.SPEAKER_COOLDOWN_TICKS + 1, () -> {
-            ScooterTricks.onChat(first, "roll over");
+            ScooterTricks.onChat(first, "roll over", FRIENDS);
             assertTrick(helper, scooter, Trick.ROLL_OVER, "the first speaker's command after the cooldown");
             helper.succeed();
         });
@@ -653,7 +857,7 @@ public class ScooterGameTests {
         ServerPlayer speaker = speakerLookingAt(helper, scooter, new Vec3(5.5, 1.0, 2.5));
         int now = helper.getLevel().getServer().getTickCount();
         speaker.setAttached(Scooter.LAST_COMMAND_TICK, now + 5000);
-        ScooterTricks.onChat(speaker, "roll over");
+        ScooterTricks.onChat(speaker, "roll over", FRIENDS);
         assertTrick(helper, scooter, Trick.ROLL_OVER, "roll over with a stamp from a later tick");
         helper.assertValueEqual(speaker.getAttached(Scooter.LAST_COMMAND_TICK), now, "cooldown stamp after the command");
         helper.succeed();
@@ -703,7 +907,7 @@ public class ScooterGameTests {
         ServerPlayer speaker = speakerLookingAt(helper, wolf, new Vec3(5.5, 1.0, 2.5));
         for (String phrase : List.of("bang bang", "roll over", "lie down", "sit", "speak")) {
             ScooterTricks.clearCooldown(speaker);
-            ScooterTricks.onChat(speaker, phrase);
+            ScooterTricks.onChat(speaker, phrase, FRIENDS);
         }
         helper.assertFalse(wolf.isOrderedToSit(), "a plain wolf obeyed 'sit' or 'lie down'");
         helper.assertFalse(wolf.hasAttached(Scooter.STATE), "a plain wolf gained Scooter state");
@@ -874,7 +1078,7 @@ public class ScooterGameTests {
             helper.assertFalse(new ScooterChaseGoal(scooter).canStart(), "chase started while sitting");
             reset(scooter, false);
 
-            Scooter.setState(scooter, new ScooterState(Trick.LIE_DOWN, helper.getLevel().getGameTime()));
+            Scooter.setState(scooter, Scooter.state(scooter).withTrick(Trick.LIE_DOWN, helper.getLevel().getGameTime()));
             helper.assertFalse(new ScooterChaseGoal(scooter).canStart(), "chase started while lying down");
             reset(scooter, false);
 
@@ -1021,8 +1225,13 @@ public class ScooterGameTests {
                 .forEach(tag -> ids.add("entity tag " + tag.key().location()));
         ids.add("attachment " + Scooter.STATE.identifier());
         ids.add("attachment " + Scooter.LAST_COMMAND_TICK.identifier());
+        ids.add("attachment " + Scooter.COMING.identifier());
+        ids.add("attachment " + Scooter.RATTLE_AT.identifier());
         ids.add("saved data " + ScooterRecord.TYPE.id());
-        helper.assertTrue(ids.stream().anyMatch(id -> id.startsWith("item ")), "control: no gremlins items found");
+        ids.add("texture " + ScooterHatSpec.TEXTURE_PATH);
+        helper.assertTrue(readResource(helper, "assets/gremlins/" + ScooterHatSpec.TEXTURE_PATH).length > 0,
+                "control: the hat texture is not where its path says");
+        helper.assertTrue(ids.contains("item gremlins:dog_treats"), "control: the treats are not among " + ids);
         helper.assertTrue(ids.stream().anyMatch(id -> id.startsWith("wolf variant ")), "control: no gremlins wolf variant found");
         List<String> naming = ids.stream().filter(id -> id.toLowerCase(java.util.Locale.ROOT).contains("scooter")).toList();
         helper.assertTrue(naming.isEmpty(), "IDs that name him: " + naming);
@@ -1360,7 +1569,9 @@ public class ScooterGameTests {
         double surface = helper.absoluteVec(new Vec3(0, 5.0, 0)).y;
         helper.runAtTickTime(60, () -> {
             assertTrick(helper, scooter, Trick.BANG_BANG, "control: the flop is still playing");
-            helper.assertTrue(scooter.getY() > surface - 1.0,
+            // Afloat he bobs between the surface and a block under it; sinking he is 1.8 blocks
+            // down by now. (A limit of one block failed whenever a bob happened to be at its lowest.)
+            helper.assertTrue(scooter.getY() > surface - 1.4,
                     "he sank during the flop (" + (surface - scooter.getY()) + " blocks below the surface)");
             helper.succeed();
         });
@@ -1510,22 +1721,24 @@ public class ScooterGameTests {
     // ---------------------------------------------------------------- helpers
 
     /** Sound events sent to an in-level mock player since the last drain. */
-    private static List<Identifier> soundsHeard(ServerPlayer player) {
+    static List<Identifier> soundsHeard(ServerPlayer player) {
         List<Identifier> heard = new ArrayList<>();
         drainPackets(player).forEach(packet -> collectSounds(packet, heard));
         return heard;
     }
 
     /** System chat messages sent to an in-level mock player since the last drain. */
-    private static int systemMessagesReceived(ServerPlayer player) {
+    static int systemMessagesReceived(ServerPlayer player) {
         return (int) drainPackets(player).stream().filter(ClientboundSystemChatPacket.class::isInstance).count();
     }
 
     /**
      * Packets sent to an in-level mock player since the last call. Its connection sits on
-     * an EmbeddedChannel with no encoder, so outbound packets queue up as objects.
+     * an EmbeddedChannel with no encoder, so outbound packets queue up as objects. The
+     * server holds back flushing for the players it knew at the start of a tick, so the
+     * channel is flushed first: without that a packet sent this tick is not seen yet.
      */
-    private static List<Object> drainPackets(ServerPlayer player) {
+    static List<Object> drainPackets(ServerPlayer player) {
         List<Object> packets = new ArrayList<>();
         try {
             Field connectionField = ServerCommonPacketListenerImpl.class.getDeclaredField("connection");
@@ -1534,6 +1747,7 @@ public class ScooterGameTests {
             Field channelField = Connection.class.getDeclaredField("channel");
             channelField.setAccessible(true);
             EmbeddedChannel channel = (EmbeddedChannel) channelField.get(connection);
+            channel.flush();
             Object message;
             while ((message = channel.readOutbound()) != null) {
                 packets.add(message);
@@ -1544,7 +1758,7 @@ public class ScooterGameTests {
         return packets;
     }
 
-    private static void collectSounds(Object packet, List<Identifier> heard) {
+    static void collectSounds(Object packet, List<Identifier> heard) {
         if (packet instanceof ClientboundSoundPacket sound) {
             sound.getSound().unwrapKey().ifPresentOrElse(
                     key -> heard.add(key.identifier()), () -> heard.add(sound.getSound().value().location()));
@@ -1553,7 +1767,7 @@ public class ScooterGameTests {
         }
     }
 
-    private static byte[] readResource(GameTestHelper helper, String path) {
+    static byte[] readResource(GameTestHelper helper, String path) {
         try (InputStream in = ScooterGameTests.class.getClassLoader().getResourceAsStream(path)) {
             helper.assertTrue(in != null, path + " is not on the classpath");
             return in.readAllBytes();
@@ -1562,7 +1776,7 @@ public class ScooterGameTests {
         }
     }
 
-    private static void assertIsScooter(GameTestHelper helper, Wolf wolf, ServerPlayer owner) {
+    static void assertIsScooter(GameTestHelper helper, Wolf wolf, ServerPlayer owner) {
         helper.assertTrue(Scooter.isScooter(wolf), "not marked as Scooter");
         helper.assertTrue(wolf.isTame(), "not tame");
         helper.assertValueEqual(wolf.getOwnerReference().getUUID(), owner.getUUID(), "owner");
@@ -1580,20 +1794,21 @@ public class ScooterGameTests {
     }
 
     /** Makes a Scooter directly (no world record), sitting, at a relative position. */
-    private static Wolf makeScooter(GameTestHelper helper, ServerPlayer owner, Vec3 relative) {
+    static Wolf makeScooter(GameTestHelper helper, ServerPlayer owner, Vec3 relative) {
         Wolf wolf = helper.spawn(EntityTypes.WOLF, relative);
         Scooter.makeScooter(wolf, owner);
         return wolf;
     }
 
-    private static Wolf tameWolf(GameTestHelper helper, ServerPlayer owner, Vec3 relative) {
+    static Wolf tameWolf(GameTestHelper helper, ServerPlayer owner, Vec3 relative) {
         Wolf wolf = helper.spawn(EntityTypes.WOLF, relative);
         wolf.tame(owner);
         return wolf;
     }
 
-    private static ServerPlayer speakerLookingAt(GameTestHelper helper, Wolf wolf, Vec3 relative) {
+    static ServerPlayer speakerLookingAt(GameTestHelper helper, Wolf wolf, Vec3 relative) {
         ServerPlayer speaker = (ServerPlayer) helper.makeMockServerPlayer(GameType.SURVIVAL);
+        FRIENDS.addFriend(speaker.getUUID());
         Vec3 at = helper.absoluteVec(relative);
         // Aim by hand: ServerPlayer.lookAt sends a packet, and a mock player has no connection.
         Vec3 d = wolf.getBoundingBox().getCenter().subtract(at.x, at.y + speaker.getEyeHeight(), at.z);
@@ -1604,7 +1819,7 @@ public class ScooterGameTests {
         return speaker;
     }
 
-    private static void placeOwner(GameTestHelper helper, ServerPlayer owner, Vec3 relative) {
+    static void placeOwner(GameTestHelper helper, ServerPlayer owner, Vec3 relative) {
         Vec3 at = helper.absoluteVec(relative);
         owner.snapTo(at.x, at.y, at.z, 0.0F, 0.0F);
     }
@@ -1612,11 +1827,11 @@ public class ScooterGameTests {
     /** Says a message with the speaker's cooldown cleared first, so a test can issue several. */
     private static void say(Wolf scooter, ServerPlayer speaker, String message) {
         ScooterTricks.clearCooldown(speaker);
-        ScooterTricks.onChat(speaker, message);
+        ScooterTricks.onChat(speaker, message, FRIENDS);
     }
 
-    private static void reset(Wolf scooter, boolean sitting) {
-        Scooter.setState(scooter, ScooterState.IDLE);
+    static void reset(Wolf scooter, boolean sitting) {
+        Scooter.setState(scooter, Scooter.state(scooter).idle());
         scooter.setOrderedToSit(sitting);
         scooter.setInSittingPose(sitting);
     }
@@ -1625,7 +1840,7 @@ public class ScooterGameTests {
         helper.assertTrue(Math.abs(actual - expected) < 1.0e-3F, what + ": expected " + expected + ", got " + actual);
     }
 
-    private static void assertTrick(GameTestHelper helper, Wolf scooter, Trick expected, String what) {
+    static void assertTrick(GameTestHelper helper, Wolf scooter, Trick expected, String what) {
         helper.assertValueEqual(Scooter.state(scooter).trick(), expected, "trick after '" + what + "'");
     }
 
@@ -1633,7 +1848,7 @@ public class ScooterGameTests {
      * A stone floor under the structure's 8x8 area and 4 blocks beyond it (into the
      * padding), so mobs can walk and nothing pushed past the edge falls.
      */
-    private static void floor(GameTestHelper helper) {
+    static void floor(GameTestHelper helper) {
         for (int x = -4; x < 12; x++) {
             for (int z = -4; z < 12; z++) {
                 helper.setBlock(x, 0, z, Blocks.STONE);
@@ -1650,7 +1865,11 @@ public class ScooterGameTests {
         return player.getInventory().countItem(Scooter.COLLAR);
     }
 
-    private static CommandSourceStack capture(ServerLevel level, List<String> output) {
+    private static int treatsHeld(ServerPlayer player) {
+        return player.getInventory().countItem(Scooter.TREATS);
+    }
+
+    static CommandSourceStack capture(ServerLevel level, List<String> output) {
         CommandSource source = new CommandSource() {
             @Override
             public void sendSystemMessage(Component message) {

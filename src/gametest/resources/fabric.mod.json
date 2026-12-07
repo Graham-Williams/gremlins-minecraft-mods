@@ -9,7 +9,9 @@
   "entrypoints": {
     "fabric-gametest": [
       "com.grahamwilliams.gremlins.test.GremlinsGameTests",
-      "com.grahamwilliams.gremlins.test.ScooterGameTests"
+      "com.grahamwilliams.gremlins.test.ScooterGameTests",
+      "com.grahamwilliams.gremlins.test.ScooterCallGameTests",
+      "com.grahamwilliams.gremlins.test.ScooterRulesGameTests"
     ],
     "fabric-client-gametest": [
       "com.grahamwilliams.gremlins.test.client.ScooterClientGameTest",

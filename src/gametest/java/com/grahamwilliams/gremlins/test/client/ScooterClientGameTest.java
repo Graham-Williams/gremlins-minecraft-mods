@@ -1,7 +1,6 @@
 package com.grahamwilliams.gremlins.test.client;
 
 import com.grahamwilliams.gremlins.scooter.Scooter;
-import com.grahamwilliams.gremlins.scooter.ScooterState;
 import com.grahamwilliams.gremlins.scooter.ScooterState.Trick;
 import com.grahamwilliams.gremlins.client.ScooterFurLayer;
 import java.lang.reflect.Field;
@@ -98,7 +97,7 @@ public class ScooterClientGameTest implements FabricClientGameTest {
             Wolf wolf = (Wolf) level.getEntity(id);
             wolf.setOrderedToSit(sitting);
             wolf.setInSittingPose(sitting);
-            Scooter.setState(wolf, new ScooterState(trick, level.getGameTime() - ticksIn));
+            Scooter.setState(wolf, Scooter.state(wolf).withTrick(trick, level.getGameTime() - ticksIn));
         });
         context.waitTicks(5);
         context.takeScreenshot(TestScreenshotOptions.of("scooter-" + name).disableCounterPrefix().withDestinationDir(outputDir()));
