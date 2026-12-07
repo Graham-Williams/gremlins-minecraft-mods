@@ -51,14 +51,18 @@ Underneath he is a vanilla wolf puppy that never grows up.
   that) the next shake summons a new one.
 - **He listens only to his owner and his friends.** An operator makes a player his
   friend with `/gremlins gift friend <player>` and takes that back with
-  `/gremlins gift unfriend <player>`. For anyone else the bag just rattles, and he
-  ignores their calls and tricks.
+  `/gremlins gift unfriend <player>`; the player can be anyone the server knows, online
+  or not. For anyone else the bag just rattles, and he ignores their calls and tricks.
 - **Treats and calling:** shake the bag within 4 blocks of him and he gets a treat
-  (hearts and a happy bark). Shake it from further off and he comes, from any distance
+  (hearts and a happy bark); holding it out to him (right-clicking him with it) does
+  the same and leaves him sitting or standing as he was. Shake it from further off and he comes, from any distance
   and any dimension, even from a chunk that is not loaded: within 24 blocks he runs
   from where he is, otherwise he turns up 14 to 22 blocks away and runs the rest. He
-  barks happily all the way. He stays standing by his owner and sits by a friend. On a
-  lead or riding something he stays put and barks once.
+  barks happily all the way. He stays standing by his owner and sits by a friend. If he
+  cannot get there he is at your side 10 seconds after the first call. On a lead he
+  stays put and barks once; out of a boat or a minecart he hops and comes. If he cannot
+  be found where he was last seen, you hear a faint bark from that direction, and he is
+  not looked for again for two minutes.
 - **Yell his name** in chat and he comes too, if the yell carries: "scooter" reaches
   24 blocks, and every extra "o" doubles it ("scoooter" 48, "scooooter" 96, and so on).
   Eight o's or more reach him in another dimension. If it does not carry, you alone

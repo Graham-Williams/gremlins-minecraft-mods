@@ -80,7 +80,9 @@ test fails**. Per-test results land in `build/gametest/junit.xml`; the run direc
   sitting, named, invulnerable, scale-1.1, age-locked puppy with the `gremlins:wheaten` variant,
   the cute sound set and a red collar, and is consumed; a second collar is refused
   while he exists; the give command hands out Dog Treats and is never refused; reset,
-  friend, unfriend and hat are op-only; the
+  friend, unfriend and hat are op-only; friend and unfriend take a known offline
+  player's name or a selector that finds one player, and refuse several; the mod's
+  metadata (name, description) does not name him and has no contact links; the
   variant has no spawn conditions; state, scale, variant and invulnerability survive a
   save/load; he cannot fall in love or mate; player, lava and fall damage do nothing;
   every chat phrase, its priority, the mid-trick block, the look cone and the 16-block
@@ -108,14 +110,28 @@ test fails**. Per-test results land in `build/gametest/junit.xml`; the run direc
   (out of sight behind built cover; at the shaker's feet with no ground in range),
   barking, and he runs over and sits, owned by the shaker, recorded, the bag kept; a
   refused spawn records nothing; a shake within 4 blocks is a treat (hearts, one happy
-  bark, no move, sit kept); a far call moves him near and he runs the rest; his owner
-  finds him standing, a friend sitting; a lead or a vehicle keeps him where he is with
-  one bark; a flop or roll ignores a call and lying down ends with one; a run stops
-  quietly when the caller is gone or he is sat or leashed, and ends with a hop after
-  10 s; a plain wolf never runs; a call across dimensions (the End) keeps his UUID,
-  record and state; a call to a dog who never loads is dropped after 100 ticks, with
-  retargeting; a really unloaded dog is fetched through the world record and the chunk
-  ticket; the real `useItem` path, the record refresh and chat against the world record.
+  bark, no move, sit kept); the bag held out to him (a click on the dog himself,
+  through `Player.interactOn`) passes through for owner and stranger, plain and renamed
+  bag, and leaves his sit alone, while an empty hand and a plain wolf are clicked as
+  vanilla; followed by the real use it treats him for his owner and a friend and only
+  rattles for a stranger; a far call moves him near and he runs the rest; his owner
+  finds him standing, a friend sitting; a lead keeps him where he is with one bark and
+  a vehicle does not; a flop or roll ignores a call and lying down ends with one; a
+  run is dropped when the caller is gone or he is sat or leashed, leaving him sitting
+  if he was sitting before or the run owed a sit; calling again keeps the run's
+  deadline (he hops 10 s after the first call) unless someone else calls or he is
+  moved; a run is saved with him and dropped as he loads; the dead call nobody, nor do spectators (bag,
+  call, yell, tricks); a plain wolf never runs; a call across dimensions (the End)
+  keeps his UUID, record and state, and a crossing the other dimension refuses logs one
+  warning; a call to a dog who never loads is dropped after 100 ticks, with
+  retargeting, one warning, and then the 2-minute rest (no ticket, a faint bark from
+  his direction); the rest also follows a dog found on a lead, a caller who has gone
+  and a record with no position, and not a fetch that brings him; a really unloaded dog
+  is fetched through the world record and the chunk ticket; the real `useItem` path,
+  the record refresh and chat against the world record. Every path that must stay
+  silent before he exists (a yell or trick with no dog, a failed summons, a bag on
+  cooldown, a call while fetches rest) and a stranger's bag, call, yell and tricks are
+  checked for chat, action-bar and title packets (`assertNothingSaid`).
 - Covered, rules (`ScooterRulesGameTests`): owner allowed, stranger refused and a
   friend allowed only while they are one, for the treat, the bag's call, the yell and
   each trick (a stranger's bag still rattles; no bark, faint bark or cooldown for
@@ -152,7 +168,12 @@ test fails**. Per-test results land in `build/gametest/junit.xml`; the run direc
   apart (chat range); tests that call him from afar use `ARENA_PADDING` (32) and
   `ScooterCallGameTests.arena`, which lays a floor out to 24 blocks and waits for its
   chunks to tick entities. In-level mock players are all named `test-mock-player`, so
-  never target one by name in a command; run the command as that player and use `@s`.
+  never target one by name in a command; run the command as that player and use `@s`,
+  or for a game-profile argument (which refuses `@s`) use `@p` from a source placed
+  at the player. The test server's name resolver resolves **every** name (an unknown
+  one to its offline UUID), so "no such player" cannot be tested; a known offline
+  player is one added with `server.services().nameToIdCache().add(...)`. A mock player
+  joining broadcasts a system message to the others.
   They are in creative mode and never tick.
   `ServerPlayer.lookAt` and action-bar messages send packets, which NPE on a
   `makeMockServerPlayer` (no connection); aim by setting rotations, and use
@@ -176,10 +197,16 @@ test fails**. Per-test results land in `build/gametest/junit.xml`; the run direc
   the `SUCCESS_SERVER` constant, so compare its fields. Tests are placed millions of
   blocks from the origin and a sound packet reads its position back as floats, so a
   sound's position is only good to a block or so there (`BARK_POSITION_SLACK`). The
-  top of a wall a test builds is standing ground too. A goal that starts on a random
+  top of a wall a test builds is standing ground too. Entities push each other: a
+  plain wolf used as a "nothing happened to it" control gets no AI
+  (`sittingWolf`), or a dog running past now and then nudges it off its spot and
+  the test fails. A goal that starts on a random
   throttle (the chase) has no fixed start time: time what follows from the start (his
   lock-on growl), not from the test's first tick, or the test fails about one run in a
-  hundred.
+  hundred. Tests in one batch share the other dimensions too: two tests that force and
+  unforce the same far chunk break each other, so give each its own. The mod's log
+  lines are read with a log4j appender on the `gremlins` logger
+  (`ScooterCallGameTests.Warnings`); it sees every test's lines, so filter for your own.
 - **Client game test** (`test/client/ScooterClientGameTest`, `fabric-client-gametest`
   entrypoint): `./gradlew runClientGameTest` opens a real client, spawns Scooter,
   freezes ticking and saves one screenshot per pose to `build/scooter-screenshots/`,
@@ -194,13 +221,17 @@ test fails**. Per-test results land in `build/gametest/junit.xml`; the run direc
 - **End-to-end chat test** (`test/client/ScooterChatClientGameTest`, also run by
   `runClientGameTest`): the client player types real chat through its connection;
   the test waits for Scooter's state on the server and for the synced trick on the
-  client, for every trick (and, last, for his name yelled from 10 blocks to bring him
-  over to stand by his owner), with and without a rabbit in view (a right-click sit and
+  client, for every trick (and, last, a real right-click on him with the treats in
+  hand, which must shake the bag and leave him lying, then his name yelled from 10
+  blocks to bring him over to stand by his owner), with and without a rabbit in view (a right-click sit and
   lie down must hold through a chase; "sit"/"up" in chat must do nothing; the owner's
   right-click stands him and gets him up from lying), then opens a **second world in
   the same session** and checks he obeys "lie down" at once. Sitting and standing are
   driven by a server-side `wolf.interact` from the real player. The server game tests call `ScooterTricks.onChat` directly,
-  so only this test covers the real chat path. Aim the player at him (server-side
+  so only this test covers the real chat path. The treats click is the one real
+  input (`context.getInput().pressKey(options -> options.keyUse)`): the client
+  answers an entity click itself before the server does, so only a real click shows
+  that it lets the click through and goes on to send the use. Aim the player at him (server-side
   teleport with rotation) before "bang bang": he wanders.
 - **Gotcha: never keep per-player state in a JVM-wide static keyed on the server tick
   count.** In singleplayer each world gets a new integrated server whose tick count
@@ -300,13 +331,21 @@ record.
   collar are in no creative tab, and there are no recipes, advancements, toasts or
   join messages for him. The bag is "Dog Treats" and never names him. Nothing about
   him is logged at startup at all, and the warnings a failed call can log say "the
-  recorded pet". Known op-only leaks, accepted: the `gift` subcommand names (`reset`,
+  recorded pet". **`fabric.mod.json` has no `contact` block, on purpose:** a mod list
+  shows those links beside the name, and the project's pages describe him (a test
+  reads the metadata back and fails on any contact link). Every path a player can
+  reach before he exists is silent: no chat, action-bar or title text (tests check
+  the packets). Known op-only leaks, accepted: the `gift` subcommand names (`reset`,
   `friend`, `unfriend`, `hat`) show in an op's tab completion; their feedback ("Gave
   Dog Treats to <player>", "Added a friend: <player>", "Hat on", "No pet is recorded"
   and so on) is printed at INFO when run from the server console, and the reset's
   ("Forgot the recorded Scooter") names him. No feedback is ever broadcast to other
   ops, and both items are in `#c:hidden_from_recipe_viewers` so recipe viewers
-  (JEI/REI/EMI) skip them.
+  (JEI/REI/EMI) skip them. Also op-only and accepted: vanilla's own console lines
+  print the entity and so his name (`Named entity Wolf['Scooter'/...] died` at INFO
+  when he dies; `UUID of added entity already exists` at WARN when a level refuses
+  him); an op who `/give`s the collar sees "Scooter's Collar" before he exists; and a
+  command block that ran the reset keeps its feedback as Previous Output.
 - **Neutral IDs.** Nothing registered, synced or saved has "scooter" in its ID, because
   a client missing the mod lists missing registry IDs on Fabric's disconnect screen and
   command completion lists item and sound IDs: items `gremlins:dog_treats` and
@@ -318,40 +357,60 @@ record.
   `data/gremlins/pet_record.dat`, textures `textures/entity/wolf/wheaten*.png` (hair
   `wheaten_fur_baby.png`, hat `wheaten_hat_baby.png`). `registeredIdsNeverNameHim`
   enforces it; add every new ID to it. What still says "scooter" in the jar: Java
-  class/package names and the lang value "Scooter's Collar", neither of which a player
-  sees before he exists.
+  class/package names and the lang value "Scooter's Collar". No player sees either
+  before he exists; an op who `/give`s the collar does see its name.
 - **Dog Treats** (`DogTreatsItem`; stack 1, never used up, anvil-renamable, no recipe).
-  Shaking it (use, in the air or on a block; spectators cannot) rattles for everyone
+  Shaking it (use, in the air or on a block; spectators and the dead cannot) rattles for everyone
   nearby (vanilla `BUNDLE_DROP_CONTENTS`, twice, 4 ticks apart, the second higher),
   swings the arm and cools down for 40 ticks. Then: no Scooter recorded: summon him
   for the shaker; he does not listen to the shaker: nothing more; he is within 4
   blocks: a treat (vanilla taming hearts, one bark at pitch 1.3, nothing else
-  changes); otherwise: call him. No other wolf reacts.
+  changes); otherwise: call him. No other wolf reacts. **Held out to him** (a
+  right-click on Scooter himself) it is the same shake: `WolfMixin` returns `PASS`
+  from `mobInteract` for Scooter when the hand holds the bag, so vanilla's owner
+  sit-toggle does not swallow the click and a sit stays a sit. Any other item, and any
+  other wolf, gets vanilla's click.
 - **He listens only to his owner and friends** (`ScooterCall.listensTo`). Friends are
-  UUIDs in the record, managed by the op commands. Anyone else gets the rattle and
+  UUIDs in the record, managed by the op commands, which take vanilla's game-profile
+  argument (any player the server knows, online or not; exactly one, else "Name one
+  player"). Anyone else gets the rattle and
   nothing else: no treat, no call, no yell, no trick, no faint bark, no cooldown. The
   first shake with no Scooter recorded is open to anyone and makes them his owner.
-- **Calling** (`ScooterCall`; every number is a constant at its top). Mid flop or roll:
-  ignored (lying down ends). Leashed or riding: he barks once and stays. Loaded, same
+- **Calling** (`ScooterCall`; every number is a constant at its top). A dead or
+  spectating caller is ignored (bag, call, chat). Mid flop or roll: ignored (lying
+  down ends). Leashed (only his owner can do that): he barks once and stays. Riding
+  (anyone can push him into a boat): he gets off and comes. Loaded, same
   dimension, within 24 blocks: he runs from where he is. Otherwise he is first put at a
   spot near the caller with `Scooter.relocate` (the void rescue's move: UUID, record
-  and attachments survive a dimension change). **Not loaded:** a `TicketType.PORTAL`
+  and attachments survive a dimension change; vanilla can lose him silently if the
+  other dimension refuses the copy, so `relocate` checks and logs one WARN). **Not
+  loaded:** a `TicketType.PORTAL`
   ticket (radius 3; it expires by itself after 300 ticks, so it is never removed by
   hand) loads the chunk of the record's last-seen position, and `tickFetch` polls for
   him for up to 100 ticks; if he never appears, one WARN and nothing else. A second
-  call while one waits only retargets it.
+  call while one waits only retargets it. **Fetch rest:** a fetch that does not end
+  with him on his way (never appeared, on a lead, caller gone, no known position) rests
+  fetches for `FETCH_COOLDOWN_TICKS` (2400, in memory on the record); until then a call
+  to him unloaded places no ticket and the caller hears a faint bark from his recorded
+  direction (`Outcome.FAINT_BARK`), so the WARN is logged at most once per rest.
 - **The spot** (first summons and far calls): safe ground 14-22 blocks away in an
   entity-ticking chunk, best of 24 candidates: (1) no line of sight from the player's
   eyes, (2) 100 degrees or more off their view, (3) any; within each, one he can path
   from first; last resort the player's feet.
 - **The run:** `ScooterComeGoal` (priority 1, move and look only) plus
-  `ScooterCall.tick`, state in the transient `gremlins:pet_call` attachment. A sit is
-  lifted. **He barks happily all the way** (at set-off, then every 8-14 ticks, pitch
+  `ScooterCall.tick`, state in the `gremlins:pet_call` attachment (`Coming`; saved
+  with him). A sit is lifted, and remembered. **He barks happily all the way** (at set-off, then every 8-14 ticks, pitch
   1.2-1.4, volume 2 so it carries from the spot; never a growl) and stops on arrival
   (within 2 blocks). He stays standing by his owner and sits by a friend (vanilla
   follow would take him back) and after the first summons. No arrival in 10 s: a hop
-  to the caller's side. Caller gone, or he is sat, leashed or mounted: the run stops
-  quietly.
+  to the caller's side; the same caller calling again mid-run keeps that deadline
+  (unless the call moves him), so re-calling cannot put the hop off. Caller gone, or
+  he is sat, leashed or mounted: the run is dropped (`ScooterCall.abandon`) and he
+  sits again if he was sitting when called or the run owed a sit. **Never leave a run
+  on him across a load:** entities are saved before `ENTITY_UNLOAD` fires, so the
+  attachment is persistent and `ENTITY_LOAD` abandons a run he was saved with. A
+  dimension change makes a new entity and fires `ENTITY_LOAD` too, so `call` reads the
+  old run before moving him.
 - **The yell** (`ScooterTricks`, same cooldown as tricks): his name with two or more
   o's as its own word, any case. Reach 24 x 2^(n-2) blocks for n o's (horizontal, to
   him or to his last-seen position; capped at 24 o's); in another dimension n >= 8. It
@@ -425,7 +484,7 @@ record.
   recording credited in README); both play throughout a chase. Subtitles reuse
   vanilla's wolf keys, so no subtitle names him.
 - **Chat tricks** (`ScooterTricks`, `ServerMessageEvents.CHAT_MESSAGE`, which already
-  runs on the server thread): his owner or a friend (not spectating) within 16 blocks,
+  runs on the server thread): his owner or a friend (alive, not spectating) within 16 blocks,
   at most one obeyed command per speaker per 2 s (stamped on the player entity, see the gotcha
   above); first matching phrase wins:
   bang bang (speaker must look at him), roll over, lie down, speak. **No sit/stay or
