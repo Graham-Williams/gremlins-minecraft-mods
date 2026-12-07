@@ -6,6 +6,8 @@ import net.fabricmc.fabric.api.attachment.v1.AttachmentRegistry;
 import net.fabricmc.fabric.api.attachment.v1.AttachmentSyncPredicate;
 import net.fabricmc.fabric.api.attachment.v1.AttachmentType;
 import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerEntityEvents;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.message.v1.ServerMessageEvents;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -15,6 +17,7 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceKey;
+import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvent;
@@ -24,6 +27,7 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.EntityTypes;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.animal.wolf.Wolf;
 import net.minecraft.world.entity.animal.wolf.WolfSoundVariant;
@@ -49,8 +53,10 @@ import org.jspecify.annotations.Nullable;
  * <p>Scooter is a vanilla {@link Wolf} in the age-locked puppy (baby wolf) body,
  * invulnerable and unable to breed, wearing the
  * {@code gremlins:wheaten} wolf variant. The {@link #STATE} attachment marks him; every
- * Scooter behaviour checks it, so no other wolf is affected. Scooter's Collar summons
- * him, at most once per world ({@link ScooterRecord}); chat phrases make him do tricks
+ * Scooter behaviour checks it, so no other wolf is affected. A bag of Dog Treats
+ * ({@link DogTreatsItem}) or Scooter's Collar summons him, at most once per world
+ * ({@link ScooterRecord}); the bag and his name yelled in chat call him back from
+ * anywhere ({@link ScooterCall}); chat phrases make him do tricks
  * ({@link ScooterTricks}); he chases small animals ({@link ScooterChaseGoal}).
  */
 public final class Scooter {
@@ -100,8 +106,28 @@ public final class Scooter {
     public static final AttachmentType<Integer> LAST_COMMAND_TICK =
             AttachmentRegistry.create(Gremlins.id("command_cooldown"));
 
+    /**
+     * On Scooter: the run he is on to a player who called him ({@link ScooterCall}). Not
+     * synced. Saved with him, but only so that a run cut short by a save or an unload can
+     * be undone as he loads ({@link ScooterCall#abandon}): a run never outlives his chunk
+     * or the server.
+     */
+    public static final AttachmentType<ScooterCall.Coming> COMING =
+            AttachmentRegistry.createPersistent(Gremlins.id("pet_call"), ScooterCall.Coming.CODEC);
+
+    /**
+     * On a player: server tick count at which the treat bag they shook rattles a second
+     * time. Not saved, not synced, and gone with the player entity (see
+     * {@link #LAST_COMMAND_TICK} for why it is not a static map).
+     */
+    public static final AttachmentType<Integer> RATTLE_AT =
+            AttachmentRegistry.create(Gremlins.id("bag_rattle"));
+
     /** {@code gremlins:red_collar} ("Scooter's Collar"): summons him. */
     public static final Item COLLAR = registerCollar();
+
+    /** {@code gremlins:dog_treats} ("Dog Treats"): summons him, treats him and calls him. */
+    public static final Item TREATS = registerTreats();
 
     private static Item registerCollar() {
         ResourceKey<Item> key = ResourceKey.create(Registries.ITEM, Gremlins.id("red_collar"));
@@ -109,8 +135,37 @@ public final class Scooter {
         return Registry.register(BuiltInRegistries.ITEM, key, item);
     }
 
+    private static Item registerTreats() {
+        ResourceKey<Item> key = ResourceKey.create(Registries.ITEM, Gremlins.id("dog_treats"));
+        Item item = new DogTreatsItem(new Item.Properties().setId(key).stacksTo(1));
+        return Registry.register(BuiltInRegistries.ITEM, key, item);
+    }
+
+    /** How often (ticks) a loaded Scooter refreshes his last-seen position in the record. */
+    public static final int RECORD_REFRESH_TICKS = 100;
+
     public static void init() {
         ScooterCommand.init();
+        // A call to a Scooter whose chunk was not loaded waits here for him to appear.
+        // A Scooter who was reset while unloaded is removed here, the tick he loads.
+        ServerTickEvents.END_SERVER_TICK.register(server -> {
+            ScooterRecord record = ScooterRecord.get(server);
+            ScooterCall.tickFetch(server, record);
+            record.removeLeaving();
+        });
+        // A run does not outlive his chunk or the server: one he was saved with is dropped as he loads.
+        ServerEntityEvents.ENTITY_LOAD.register((entity, level) -> {
+            if (entity instanceof Wolf wolf && isScooter(wolf)) {
+                ScooterCall.abandon(wolf);
+                ScooterRecord.get(level.getServer()).loaded(wolf);
+            }
+        });
+        // Where he is saved is where he can be fetched from: note it as his chunk unloads.
+        ServerEntityEvents.ENTITY_UNLOAD.register((entity, level) -> {
+            if (entity instanceof Wolf wolf && isScooter(wolf)) {
+                ScooterRecord.get(level.getServer()).seen(wolf);
+            }
+        });
         // Chat arrives on the server thread: ServerGamePacketListenerImpl hands the signed
         // message to a FutureChain whose executor is the server, so no hop is needed.
         ServerMessageEvents.CHAT_MESSAGE.register((message, sender, params) ->
@@ -160,7 +215,31 @@ public final class Scooter {
         wolf.setComponent(DataComponents.WOLF_SOUND_VARIANT,
                 registries.lookupOrThrow(Registries.WOLF_SOUND_VARIANT).getOrThrow(SOUND_VARIANT));
         wolf.setComponent(DataComponents.WOLF_COLLAR, DyeColor.RED);
-        setState(wolf, ScooterState.IDLE);
+        setState(wolf, ScooterState.IDLE.withHat(true));
+    }
+
+    /**
+     * Starts over ({@code /gremlins gift reset}): forgets him and his friends, drops any
+     * call waiting for him, and removes him. If he is loaded he goes at once; if not, his
+     * UUID is retired and he goes when he next loads. The next first shake of a bag then
+     * summons a new Scooter.
+     */
+    public static void startOver(MinecraftServer server, ScooterRecord record) {
+        Wolf wolf = ScooterCall.find(server, record);
+        if (wolf != null) {
+            remove(wolf);
+            record.clear();
+        } else {
+            record.retire();
+        }
+    }
+
+    /** Takes him out of the world with no death: no effects, and no drops but a lead he was on. */
+    static void remove(Wolf wolf) {
+        if (wolf.isLeashed()) {
+            wolf.dropLeash();
+        }
+        wolf.discard();
     }
 
     /** How far round the spawn point to look for ground if its own column has none. */
@@ -189,28 +268,13 @@ public final class Scooter {
         if (!(wolf.level() instanceof ServerLevel level)) {
             return false;
         }
-        boolean wasLeashed = wolf.isLeashed();
-        if (wasLeashed) {
-            wolf.removeLeash(); // the lead item is dropped where he lands, not into the void
-        }
-        wolf.setDeltaMovement(Vec3.ZERO);
-        wolf.resetFallDistance();
-
         ServerLevel targetLevel = null;
         Vec3 to = null;
         var ownerRef = wolf.getOwnerReference();
         ServerPlayer owner = ownerRef == null ? null : level.getServer().getPlayerList().getPlayer(ownerRef.getUUID());
         if (owner != null && owner.level() == level && owner.isAlive() && !owner.isSpectator()
                 && owner.getY() >= level.getMinY()) {
-            // Start in the block the owner's body is in, so a farmland or slab they stand
-            // on counts as the ground, then look only a few blocks down.
-            BlockPos start = BlockPos.containing(owner.getX(), owner.getY() + 0.99, owner.getZ());
-            to = landingInColumn(level, start, OPEN_SKY_DIVE);
-            if (to == null) {
-                // Owner high above the ground (flying, gliding, falling, over water): the
-                // surface round them, which cannot dive into caves and is null over void.
-                to = safeLandingNear(level, owner.blockPosition());
-            }
+            to = landingBeside(level, owner);
             targetLevel = to != null ? level : null;
         }
         if (to == null) {
@@ -230,20 +294,58 @@ public final class Scooter {
                 to = Vec3.atBottomCenterOf(spawn); // a world with no ground anywhere near spawn: best effort
             }
         }
+        ScooterRecord.get(level.getServer()).seen(relocate(wolf, targetLevel, to));
+        return true;
+    }
 
+    /**
+     * Moves him to {@code to} in {@code targetLevel}, across dimensions if need be, and
+     * returns the wolf that is there now: the same entity within a dimension, and a copy
+     * with the same UUID and attachments across dimensions. He arrives standing still,
+     * and a lead he was on drops as an item where he lands. Used by the void rescue and
+     * by {@link ScooterCall}.
+     */
+    public static Wolf relocate(Wolf wolf, ServerLevel targetLevel, Vec3 to) {
+        boolean wasLeashed = wolf.isLeashed();
+        if (wasLeashed) {
+            wolf.removeLeash(); // the lead item is dropped where he lands, not where he left
+        }
+        wolf.getNavigation().stop();
+        wolf.setDeltaMovement(Vec3.ZERO);
+        wolf.resetFallDistance();
         Wolf landed = wolf;
-        if (targetLevel == level) {
+        if (targetLevel == wolf.level()) {
             wolf.teleportTo(to.x, to.y, to.z);
-        } else if (wolf.teleport(new TeleportTransition(targetLevel, to, Vec3.ZERO, wolf.getYRot(), wolf.getXRot(),
-                TeleportTransition.DO_NOTHING)) instanceof Wolf moved) {
-            landed = moved;
+        } else {
+            if (wolf.teleport(new TeleportTransition(targetLevel, to, Vec3.ZERO, wolf.getYRot(), wolf.getXRot(),
+                    TeleportTransition.DO_NOTHING)) instanceof Wolf moved) {
+                landed = moved;
+            }
+            // Vanilla removes the old entity before the new level takes the copy, and does not
+            // say if it refused it (its UUID is already known there): he would be gone, silently.
+            if (targetLevel.getEntity(landed.getUUID()) != landed) {
+                Gremlins.LOGGER.warn("[Gremlins] the recorded pet could not be placed in {}; he may no longer be in the world",
+                        targetLevel.dimension().identifier());
+            }
         }
         if (wasLeashed) {
             ItemEntity lead = new ItemEntity(landed.level(), to.x, to.y + 0.5, to.z, new ItemStack(Items.LEAD));
             lead.setDefaultPickUpDelay();
             landed.level().addFreshEntity(lead);
         }
-        return true;
+        return landed;
+    }
+
+    /**
+     * Solid ground beside {@code entity}: in its own column first (starting in the block
+     * its body is in, so farmland or a slab it stands on counts as the ground, and
+     * looking only a few blocks down), else the surface round it, which cannot dive into
+     * caves and is null over the void.
+     */
+    public static @Nullable Vec3 landingBeside(ServerLevel level, LivingEntity entity) {
+        BlockPos start = BlockPos.containing(entity.getX(), entity.getY() + 0.99, entity.getZ());
+        Vec3 to = landingInColumn(level, start, OPEN_SKY_DIVE);
+        return to != null ? to : safeLandingNear(level, entity.blockPosition());
     }
 
     /** How many blocks below its top a sky-open column is searched before moving on. */
@@ -306,7 +408,7 @@ public final class Scooter {
      * collide, and he stands on top of its shape. The space above must be clear, and
      * nothing involved may be lava.
      */
-    private static @Nullable Vec3 landingAt(ServerLevel level, BlockPos feet) {
+    static @Nullable Vec3 landingAt(ServerLevel level, BlockPos feet) {
         if (feet.getY() <= level.getMinY() || feet.getY() > level.getMaxY()) {
             return null;
         }
@@ -349,13 +451,22 @@ public final class Scooter {
      * Returns null if there is no wolf or the level refused it (for example a UUID clash).
      */
     public static @Nullable Wolf spawn(ServerPlayer owner, @Nullable Wolf wolf) {
+        return spawn(owner, wolf, owner.position(), owner.getYRot());
+    }
+
+    /**
+     * Turns {@code wolf} into Scooter at {@code at} in {@code owner}'s level, facing
+     * {@code yRot}, and adds him to the level. Returns null if there is no wolf or the
+     * level refused it.
+     */
+    public static @Nullable Wolf spawn(ServerPlayer owner, @Nullable Wolf wolf, Vec3 at, float yRot) {
         ServerLevel level = owner.level();
         if (wolf == null) {
             return null;
         }
-        wolf.snapTo(owner.getX(), owner.getY(), owner.getZ(), owner.getYRot(), 0.0F);
-        wolf.setYHeadRot(owner.getYRot());
-        wolf.setYBodyRot(owner.getYRot());
+        wolf.snapTo(at.x, at.y, at.z, yRot, 0.0F);
+        wolf.setYHeadRot(yRot);
+        wolf.setYBodyRot(yRot);
         makeScooter(wolf, owner);
         return level.addFreshEntity(wolf) ? wolf : null;
     }

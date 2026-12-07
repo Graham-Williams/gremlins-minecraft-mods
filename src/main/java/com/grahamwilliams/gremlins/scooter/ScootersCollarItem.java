@@ -51,7 +51,7 @@ public class ScootersCollarItem extends Item {
         if (scooter == null) {
             return InteractionResult.FAIL;
         }
-        record.set(scooter.getUUID());
+        record.set(scooter);
         collar.consume(1, player);
         return InteractionResult.SUCCESS_SERVER;
     }
