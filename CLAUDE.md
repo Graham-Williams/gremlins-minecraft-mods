@@ -109,12 +109,15 @@ test fails**. Per-test results land in `build/gametest/junit.xml`; the run direc
   40 ticks and is refused to spectators; the first shake summons him 14-22 blocks off
   (out of sight behind built cover; at the shaker's feet with no ground in range),
   barking, and he runs over and sits, owned by the shaker, recorded, the bag kept; a
-  refused spawn records nothing; a shake within 4 blocks is a treat (hearts, one happy
-  bark, no move, sit kept); the bag held out to him (a click on the dog himself,
+  refused spawn records nothing; a shake within 4 blocks, or within a (creative)
+  click's reach, is a treat (hearts, one happy bark, no move, sit kept); the bag held
+  out to him (a click on the dog himself,
   through `Player.interactOn`) passes through for owner and stranger, plain and renamed
   bag, and leaves his sit alone, while an empty hand and a plain wolf are clicked as
   vanilla; followed by the real use it treats him for his owner and a friend and only
-  rattles for a stranger; a far call moves him near and he runs the rest; his owner
+  rattles for a stranger; a second click while the bag cools down, dye in the off
+  hand, changes neither his sit nor his collar, and the bag in the off hand leaves the
+  main hand's click to vanilla; a far call moves him near and he runs the rest; his owner
   finds him standing, a friend sitting; a lead keeps him where he is with one bark and
   a vehicle does not; a flop or roll ignores a call and lying down ends with one; a
   run is dropped when the caller is gone or he is sat or leashed, leaving him sitting
@@ -125,8 +128,8 @@ test fails**. Per-test results land in `build/gametest/junit.xml`; the run direc
   keeps his UUID, record and state, and a crossing the other dimension refuses logs one
   warning; a call to a dog who never loads is dropped after 100 ticks, with
   retargeting, one warning, and then the 2-minute rest (no ticket, a faint bark from
-  his direction); the rest also follows a dog found on a lead, a caller who has gone
-  and a record with no position, and not a fetch that brings him; a really unloaded dog
+  his direction); the rest also follows a dog found on a lead, but not a caller who has
+  gone or a record with no position, and a call that sets him running ends it; a really unloaded dog
   is fetched through the world record and the chunk ticket; the real `useItem` path,
   the record refresh and chat against the world record. Every path that must stay
   silent before he exists (a yell or trick with no dog, a failed summons, a bag on
@@ -364,12 +367,15 @@ record.
   nearby (vanilla `BUNDLE_DROP_CONTENTS`, twice, 4 ticks apart, the second higher),
   swings the arm and cools down for 40 ticks. Then: no Scooter recorded: summon him
   for the shaker; he does not listen to the shaker: nothing more; he is within 4
-  blocks: a treat (vanilla taming hearts, one bark at pitch 1.3, nothing else
+  blocks or within the shaker's click reach (so a click on him is never a call): a treat (vanilla taming hearts, one bark at pitch 1.3, nothing else
   changes); otherwise: call him. No other wolf reacts. **Held out to him** (a
   right-click on Scooter himself) it is the same shake: `WolfMixin` returns `PASS`
   from `mobInteract` for Scooter when the hand holds the bag, so vanilla's owner
-  sit-toggle does not swallow the click and a sit stays a sit. Any other item, and any
-  other wolf, gets vanilla's click.
+  sit-toggle does not swallow the click and a sit stays a sit. **The off hand's click
+  passes too when the main hand holds the bag:** a use that passes (the bag's, on
+  cooldown) makes the game retry with the other hand, which would toggle his sit or
+  dye his collar. With the bag in the off hand the main hand's click stays vanilla's.
+  Any other item, and any other wolf, gets vanilla's click.
 - **He listens only to his owner and friends** (`ScooterCall.listensTo`). Friends are
   UUIDs in the record, managed by the op commands, which take vanilla's game-profile
   argument (any player the server knows, online or not; exactly one, else "Name one
@@ -388,11 +394,14 @@ record.
   ticket (radius 3; it expires by itself after 300 ticks, so it is never removed by
   hand) loads the chunk of the record's last-seen position, and `tickFetch` polls for
   him for up to 100 ticks; if he never appears, one WARN and nothing else. A second
-  call while one waits only retargets it. **Fetch rest:** a fetch that does not end
-  with him on his way (never appeared, on a lead, caller gone, no known position) rests
+  call while one waits only retargets it. **Fetch rest:** a fetch that could not bring
+  him (never appeared, or found on a lead) rests
   fetches for `FETCH_COOLDOWN_TICKS` (2400, in memory on the record); until then a call
   to him unloaded places no ticket and the caller hears a faint bark from his recorded
-  direction (`Outcome.FAINT_BARK`), so the WARN is logged at most once per rest.
+  direction (`Outcome.FAINT_BARK`), so the WARN is logged at most once per rest. The
+  rest must not outlast its cause: any call that returns `COMING` clears it, and a
+  caller who left or died before he loaded starts none. A record with no position
+  starts none either: a faint bark, and its WARN once.
 - **The spot** (first summons and far calls): safe ground 14-22 blocks away in an
   entity-ticking chunk, best of 24 candidates: (1) no line of sight from the player's
   eyes, (2) 100 degrees or more off their view, (3) any; within each, one he can path

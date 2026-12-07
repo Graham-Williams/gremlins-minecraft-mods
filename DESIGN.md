@@ -333,9 +333,12 @@ Then, on the server (`DogTreatsItem.shake`):
 1. **No Scooter recorded:** he is summoned, tamed to the shaker whoever they are, at a
    spot some way off (see "The spot" below), barks, runs to them and sits.
 2. **He does not listen to the shaker** (below): nothing more. The bag has rattled.
-3. **He is within 4 blocks**, loaded, in the same dimension: a treat. Vanilla's taming
+3. **He is within 4 blocks, or within the shaker's reach for a click**
+   (`isWithinEntityInteractionRange`; a creative player's reach is 5 blocks and it is
+   measured from the eyes to his hitbox, so he can be clicked from further than 4
+   blocks feet to feet), loaded, in the same dimension: a treat. Vanilla's taming
    hearts (`EntityEvent.TAMING_SUCCEEDED`) and one bark at pitch 1.3. Nothing else
-   changes: a sit stays a sit.
+   changes: a sit stays a sit. So a click on him is always a treat, never a call.
 4. **Otherwise:** he is called to the shaker (see "Calling and coming").
 
 No other wolf reacts to the bag in any way.
@@ -348,6 +351,16 @@ owner could not give him a treat that way. `WolfMixin` returns `PASS` from
 the same item), for anyone, so the click falls through to the item's `use`: a treat up
 close, and a sit stays a sit. With anything else in hand, and for every other wolf with
 or without the bag, the click is vanilla's.
+
+The off hand's click passes too while the **main hand** holds the bag. When a use
+passes, the game tries the click again with the other hand, and the bag's use passes
+while it is on its cooldown: a second click, or a held button, would otherwise reach
+vanilla through the off hand and toggle his sit every few ticks, or dye his collar with
+a dye held there. With the bag in the **off hand** nothing is changed for the main
+hand, which goes first as it does over any off-hand item: his owner's click sits or
+stands him (or uses what the main hand holds), and the bag is reached only when vanilla
+lets the main hand's click through: for anyone but his owner, and for his owner only
+with a dye of the colour his collar already is.
 
 `gremlins:red_collar` ("Scooter's Collar"; stack size 1, rare), the first way to summon
 him, is still registered and works as it did, but no command hands it out; an op can
@@ -433,17 +446,21 @@ spectating caller is ignored outright: nobody he could go to):
   ("the recorded pet did not load at ..."); nothing is respawned and the record is
   kept. A second call while one is waiting only changes who he will go to. The wait
   is not saved: it dies with the server, like the ticket.
-- **Not loaded, and fetches are resting:** a fetch that does not end with him on his
-  way (he never appeared; he turned up on a lead; his caller had gone) rests fetches
-  for 2 minutes (`FETCH_COOLDOWN_TICKS`, 2400; kept in the record in memory, not
-  saved, and cleared with the record). Until then a call to him unloaded places no
-  ticket and starts no wait: the caller alone hears the faint bark of a yell that does
-  not carry, from the direction of his last known position. So a dog who cannot be
-  reached costs one chunk load and one WARN per two minutes however often he is
-  called. A record with no position at all (a 0.5.0 record whose dog has not loaded
-  since) is never looked for: one WARN ("the recorded pet has no known position"), the
-  same rest, and the faint bark from a random direction. A fetch that brings him
-  starts no rest, and a loaded dog is called as ever while fetches rest.
+- **Not loaded, and fetches are resting:** a fetch that could not bring him (he never
+  appeared, or he turned up on a lead and stayed) rests fetches for 2 minutes
+  (`FETCH_COOLDOWN_TICKS`, 2400; kept in the record in memory, not saved, and cleared
+  with the record). Until then a call to him unloaded places no ticket and starts no
+  wait: the caller alone hears the faint bark of a yell that does not carry, from the
+  direction of his last known position. So a dog who cannot be reached costs one chunk
+  load and one WARN per two minutes however often he is called. The rest must not
+  outlast its cause: **any call that sets him running ends it** (unleash him, call him
+  once, and he can be fetched again at once), a loaded dog is called as ever while
+  fetches rest, and a fetch whose caller has left or died by the time he loads starts
+  no rest, since nothing was wrong with where he is.
+- **No known position** (a 0.5.0 record whose dog has not loaded since): he is never
+  looked for. The caller hears the faint bark from a random direction, and one WARN
+  ("the recorded pet has no known position") is logged the first time only. No rest
+  starts.
 
 **The run.** `ScooterComeGoal` (priority 1: below the trick goal, above sitting,
 following and the chase; move and look flags only, so he still floats) paths to the
@@ -759,8 +776,11 @@ bag held out to him through the real interact path (owner and stranger, plain an
 renamed bag, with an empty hand and a plain wolf as controls), calling again mid-run
 (the deadline holds), every way a run is dropped and how it leaves him, a run saved
 with him and dropped as he loads, a dead player's bag, call, yell and tricks, a
-vehicle against a lead, the rest from fetching (never loaded, found on a lead, caller
-gone, no known position) and its faint bark and single warning, a refused crossing
+vehicle against a lead, the rest from fetching (it starts for a dog who never loaded
+or was found on a lead, not for a caller who left or a record with no position, and
+ends when a call sets him running) and its faint bark and single warning, a second
+click while the bag cools down (with a dye in the off hand), a treat from within a
+creative player's reach, a refused crossing
 between dimensions and its warning, friends named by a known offline player's name and
 by selector, the silence of every path before he exists (no chat, action-bar or title
 packet), the mod's metadata, a
