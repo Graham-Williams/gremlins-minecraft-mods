@@ -26,6 +26,10 @@ The mod is distributed only through GitHub releases; it is not on Modrinth or Cu
 
 | Gremlins | Minecraft | Fabric Loader |
 |---|---|---|
+| 0.6.0 | 26.3 | 0.19.5+ |
+| 0.5.0 | 26.3 | 0.19.5+ |
+| 0.4.0 | 26.3 | 0.19.5+ |
+| 0.3.0 | 26.3 | 0.19.5+ |
 | 0.2.0 | 26.3 | 0.19.5+ |
 
 **Single player**
